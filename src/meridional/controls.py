@@ -4,19 +4,21 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import QObject, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider, QSpinBox, QStyle,
-                               QStyleOptionSlider, QToolButton)
+                               QStyleOptionSlider, QToolButton, QWidget)
 
+HANDLE = 10  # slider handle width (px)
 SLIDER_STYLE = """
 QSlider { max-height: 14px; }
 QSlider::groove:horizontal { height: 4px; background: #d5d9de; border-radius: 2px; }
 QSlider::sub-page:horizontal { height: 4px; background: #8ab4f8; border-radius: 2px; }
-QSlider::handle:horizontal { width: 10px; margin: -4px 0; border-radius: 5px; background: #1a73e8; }
-"""
+QSlider::handle:horizontal { width: %dpx; margin: -4px 0; border-radius: 5px; background: #1a73e8; }
+""" % HANDLE
 STEPS = (("<<", -2), ("<", -1), (">", 1), (">>", 2))  # button, groups moved
 
 
-def canvas(height):
-    c = FigureCanvasQTAgg(Figure(layout="constrained"))
+def canvas(height, constrained=True):
+    """constrained=False: the figure places its axes itself (plots.time_axes)."""
+    c = FigureCanvasQTAgg(Figure(layout="constrained" if constrained else None))
     c.setMinimumHeight(height)
     return c
 
@@ -78,14 +80,54 @@ class ClickSlider(QSlider):
         super().mousePressEvent(event)
 
 
+class TimeRow(QWidget):
+    """A time slider whose groove lies under the time panels above it (``span(width)``: its (x0, x1)
+    in this row, or None: a plain row), with the step buttons left of it and the time right of it."""
+
+    def __init__(self, slider, before, after, span):
+        super().__init__()
+        self.slider, self.before, self.after, self.span = slider, before, after, span
+        for w in [slider] + before + after:
+            w.setParent(self)
+        self.setFixedHeight(max(w.sizeHint().height() for w in before + after) + 2)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.place()
+
+    def place(self):
+        w, h = self.width(), self.height()
+        left = sum(b.sizeHint().width() + 2 for b in self.before)
+        span = self.span(w)
+        x0, x1 = (int(round(x)) for x in span) if span else (left + 8, w - 90)
+        x0, x1 = max(x0, left + HANDLE // 2), max(x1, x0 + 20)
+        sh = min(self.slider.sizeHint().height(), h)
+        self.slider.setGeometry(x0 - HANDLE // 2, (h - sh) // 2, x1 - x0 + HANDLE, sh)
+        x = x0 - HANDLE // 2 - 2
+        for b in reversed(self.before):
+            bw, bh = b.sizeHint().width(), b.sizeHint().height()
+            x -= bw
+            b.setGeometry(x, (h - bh) // 2, bw, bh)
+            x -= 2
+        x = x1 + HANDLE // 2 + 2
+        for b in self.after:
+            bw, bh = max(b.sizeHint().width(), 80 if isinstance(b, QLabel) else 0), b.sizeHint().height()
+            b.setGeometry(x, (h - bh) // 2, bw, bh)
+            x += bw + 2
+
+
 class TimeSliders(QObject):
-    """Time sliders (value = frame); moving one moves the others."""
+    """Time sliders (value = frame); moving one moves the others.  Each slider reaches as far beyond
+    the first and last frames as the time panels do (plots.time_xlim), so its handle sits under the
+    time line; it stops at the first and last frames."""
     moved = Signal(int)    # new value
     stepped = Signal(int)  # groups to move
 
-    def __init__(self):
+    def __init__(self, span=lambda width: None):
+        """span: (x0, x1) of the time panels in a row ``width`` wide, or None."""
         super().__init__()
-        self.sliders, self.labels = [], []
+        self.span, self.last = span, 0
+        self.sliders, self.labels, self.rows = [], [], []
 
     def new_row(self):
         slider, label = ClickSlider(Qt.Horizontal), QLabel()
@@ -94,7 +136,14 @@ class TimeSliders(QObject):
         self.sliders.append(slider)
         self.labels.append(label)
         buttons = [self.step_button(text, n) for text, n in STEPS]
-        return make_row("time", *buttons[:2], slider, *buttons[2:], label)
+        row = TimeRow(slider, [QLabel("time")] + buttons[:2], buttons[2:] + [label], self.span)
+        self.rows.append(row)
+        return row
+
+    def place(self):
+        """Put the sliders under the time panels again (after the layout of the panels changed)."""
+        for row in self.rows:
+            row.place()
 
     def step_button(self, text, n):
         b = QToolButton(text=text, autoRaise=True)
@@ -103,24 +152,68 @@ class TimeSliders(QObject):
         return b
 
     def slide(self, value):
+        value = min(max(value, 0), self.last)
         self.set(value)
         self.moved.emit(value)
 
-    def set(self, value, maximum=None):
-        """Move every slider without a signal."""
+    def set(self, value, last=None, pad=0):
+        """Move every slider without a signal; ``last``: the last frame, ``pad``: frames of room each side."""
+        if last is not None:
+            self.last = last
         for s in self.sliders:
             with QSignalBlocker(s):
-                if maximum is not None:
-                    s.setMaximum(maximum)
+                if last is not None:
+                    s.setRange(-pad, last + pad)
                 s.setValue(value)
 
     def move(self, frames):
-        slider = self.sliders[0]
-        slider.setValue(min(max(slider.value() + frames, 0), slider.maximum()))
+        self.slide(self.sliders[0].value() + frames)
 
     def set_text(self, text):
         for label in self.labels:
             label.setText(text)
+
+
+class GroupingBoxes(QObject):
+    """Linked copies of the grouping scale box: choosing in one chooses in all."""
+    changed = Signal()
+
+    def __init__(self, tip):
+        super().__init__()
+        self.tip, self.boxes = tip, []
+
+    def new_box(self):
+        box = QComboBox()
+        box.setToolTip(self.tip)
+        if self.boxes:
+            box.addItems([self.boxes[0].itemText(i) for i in range(self.boxes[0].count())])
+            box.setCurrentText(self.boxes[0].currentText())
+        box.currentTextChanged.connect(self.pick)
+        self.boxes.append(box)
+        return box
+
+    def items(self):
+        """A label and a new linked box, for a row."""
+        return QLabel("Grouping scale"), self.new_box()
+
+    def pick(self, text):
+        for box in self.boxes:
+            with QSignalBlocker(box):
+                box.setCurrentText(text)
+        self.changed.emit()
+
+    def set_options(self, options, keep):
+        """Offer ``options`` (texts); keep the current one if asked and offered, else the first."""
+        current = self.boxes[0].currentText()
+        for box in self.boxes:
+            with QSignalBlocker(box):
+                box.clear()
+                box.addItems(options)
+                box.setCurrentText(current if keep and current in options else options[0])
+
+    @property
+    def value(self):
+        return int(self.boxes[0].currentText() or 1)
 
 
 class RangeRows(QObject):

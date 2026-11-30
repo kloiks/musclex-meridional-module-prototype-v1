@@ -521,8 +521,9 @@ def change_text(before, after, what):
 
 class NormalizationDialog(QDialog):
     """Normalisation of the loaded recordings (normalization.py): per frame by I0 from the beamline log,
-    and one scale factor per recording.  The information is recomputed on every change; Apply / OK
-    put it on the viewer, Cancel leaves the viewer as it was."""
+    and one scale factor per recording.  The information is recomputed on every change; OK puts the
+    settings on the viewer (unless they are the ones it already has) and closes, Cancel leaves the
+    viewer as it was."""
 
     def __init__(self, parent, viewer):
         super().__init__(parent)
@@ -533,10 +534,9 @@ class NormalizationDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(self.within_box(settings))
         layout.addWidget(self.between_box(settings))
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Apply | QDialogButtonBox.Cancel)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.Apply).clicked.connect(self.apply)
         layout.addWidget(buttons)
         self.resize(1100, 560)
         self.update_info()
@@ -634,6 +634,7 @@ class NormalizationDialog(QDialog):
 
     def update_info(self):
         s, self.plan = self.compute()
+        self.planned = s  # the settings self.plan is for
         for w, status, info in zip(self.plan.within, self.status, self.flicker):
             status.setText(w.status)
             text = change_text(w.before, w.after, "Flicker")
@@ -661,11 +662,18 @@ class NormalizationDialog(QDialog):
 
     # ---------------------------------------------------------------- apply
 
-    def apply(self):
-        s, self.plan = self.compute()
-        self.viewer.set_normalization(s, self.plan)
-        save_params({"norm_i0": s["use_i0"], "norm_between": s["method"], "norm_frames": s["frames"]})
+    def applied(self, s):
+        """Whether the viewer already has the settings ``s`` (a log not chosen there: the one found)."""
+        v = self.viewer.norm
+        logs = all(s["logs"][r.npy] == (v["logs"].get(r.npy) or find_beamlog(r.qf) or "") for r in self.recs)
+        return logs and all(s[key] == v[key] for key in ("use_i0", "method", "frames"))
 
     def save(self):
-        self.apply()
+        """OK: apply the settings shown, if the viewer does not have them yet, and close."""
+        s = self.settings()
+        if not self.applied(s):
+            if s != self.planned:  # a field changed without updating the information
+                self.update_info()
+            self.viewer.set_normalization(s, self.plan)
+            save_params({"norm_i0": s["use_i0"], "norm_between": s["method"], "norm_frames": s["frames"]})
         self.accept()

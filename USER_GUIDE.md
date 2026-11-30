@@ -20,9 +20,9 @@ For each recording it:
 1. Start the app: `meridional-gui` (or `python -m meridional`)
 2. Click **QF folder…** and choose the images. Optionally choose a **DDF file…** and an **Output…** folder (default: `kymo` inside the image folder).
 3. Fill in row 2 to compare a second recording. **+ Add third folder** adds another.
-4. Next to **Process patterns using**, click one of the detectors:
-   - **Multiscale peak detection** averages frames to find weak peaks, then follows them down to shorter times.
+4. Next to **Process patterns using**, choose a detector (default U-Net) and click the green **Process** button:
    - **U-Net peak detection** finds peaks in single frames with a trained neural network. Faster with a graphics card, but works without one.
+   - **Multiscale peak detection** averages frames to find weak peaks, then follows them down to shorter times.
    - **MaxFlow peak detection** runs multiscale first, then finds peaks in single frames only near the multiscale peaks, and links them over the whole recording at once (min-cost flow). Handles peaks that shift or split better than multiscale.
 5. Wait for `done` in the log. The plots appear below it.
 6. Check M3 with **Calibration…**. If you change it, run again.
@@ -69,7 +69,7 @@ An M3 set by hand is kept in later runs, unless you change the strip width.
 
 ### Normalization…
 
-Needs a finished run (the recordings in the viewer). It changes what the viewer shows (kymographs, peak heights, background), not the saved files. The kymograph titles show what was applied, e.g. `÷ I0 × 1.172`.
+Needs a finished run (the recordings in the viewer). It changes what the viewer shows (kymographs, peak heights, background), not the saved files. **OK** applies the settings shown (if they are not applied already) and closes; **Cancel** closes without changing anything. The kymograph titles show what was applied, e.g. `÷ I0 × 1.172`.
 
 **Within sequence alignment.** Each recording's beamline log (`<run>/<run>.log`, one row per frame with the I0 and I1 counts) is found next to the images; **Browse…** picks another. With **Normalize by I0 incident intensity** on, each frame is multiplied by mean(I0) / I0 of that frame. Beside each recording: how much the frame-to-frame flicker of the kymograph column totals goes down (green) or up (red). With the box off, the text shows what it would do.
 
@@ -172,9 +172,9 @@ Time starts at the trigger, or at the first frame without a `.ddf`. The frame ti
 
 | Control | Meaning |
 |---|---|
-| time | Moves all plots to that time. `<` `>` step one group, `<<` `>>` two |
-| Peaks | Show only these, e.g. `M3, Tn`. The start of a name is enough; M1 does not include M10. Capitals matter |
-| Grouping scale | Frames averaged in the kymographs, projections and background. With multiscale it also selects which tracks are shown; U-Net and max-flow tracks stay per frame |
+| time | Moves all plots to that time. `<` `>` step one group, `<<` `>>` two. Each slider lies under the time axes, which line up in all plots |
+| Peaks | Show only these, e.g. `M3, Tn`. The start of a name is enough; M1 does not include M10. Capitals matter. Repeated, with **Show unmatched tracks**, at the top right of the tracks and heights sections |
+| Grouping scale | Frames averaged in the kymographs, projections and background. With multiscale it also selects which tracks are shown; U-Net and max-flow tracks stay per frame. The same setting is repeated at the top right of the positions, heights and background sections |
 | Show unmatched tracks | U-Net and max-flow: show the peaks without a name (X1, X2, …, dashed) |
 | Kymograph intensity | Scale (log or counts) and contrast: **min** is white, **max** is black. **Auto** resets |
 | Range | Part of the d (nm) or px axis to show. **Apply range** sets it, **Show whole** resets |

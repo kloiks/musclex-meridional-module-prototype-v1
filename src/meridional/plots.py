@@ -3,9 +3,16 @@ import warnings
 
 import numpy as np
 from matplotlib.ticker import MaxNLocator, NullFormatter
+from mpl_toolkits.axes_grid1 import Divider, Size
 
 TIME_COLOR = "#d93025"
 LABEL_PT = 7  # font size of the peak labels on the projections
+# Columns of every figure with a time panel (inches; the time panel and the projections share the rest
+# 3.2 : 1 : 1 ...), the same in all of them so their time axes, and the time sliders, line up.
+LEFT, GAP, PROJ_GAP, RIGHT = 1.0, 0.6, 0.12, 0.15
+TIME_WEIGHT = 3.2
+BOTTOM, TOP = 0.5, 0.5  # room for the time axis labels and the projections' two-line titles
+TIME_ROOM = 0.12        # the time axes reach this fraction of the duration beyond both ends (for labels)
 NM_TICKS = (200, 100, 70, 50, 40, 30, 25, 20, 15, 14.5, 12, 10, 8, 7, 6,
             5.9, 5.1, 5, 4, 3.5, 3, 2.7, 2.5, 2, 1.5, 1)
 
@@ -45,12 +52,56 @@ def time_line(ax):
     return ax.axvline(0.0, color=TIME_COLOR, lw=1)
 
 
-def style_time_axis(ax, t_max, left_labels=False):
-    room = 0.12 * t_max  # for labels
+def time_xlim(t_max):
+    """The x range of every time panel (and of the time sliders): the duration and some room each side."""
+    room = TIME_ROOM * t_max
+    return -room, t_max + room
+
+
+def style_time_axis(ax, t_max):
     ax.set_xlabel("time (s)", fontsize=9)
     ax.tick_params(labelsize=8)
-    ax.set_xlim(-room if left_labels else 0.0, t_max + room)
+    ax.set_xlim(*time_xlim(t_max))
     ax.grid(axis="y", lw=0.6, color="#e9e9e9")
+
+
+def columns(n):
+    """Horizontal sizes: margin, time panel, gap, n projections, margin (time panel = index 1, projection
+    i = index 3 + 2 i)."""
+    sizes = [Size.Fixed(LEFT), Size.Scaled(TIME_WEIGHT), Size.Fixed(GAP)]
+    for i in range(n):
+        sizes += [Size.Scaled(1.0)] + ([Size.Fixed(PROJ_GAP)] if i < n - 1 else [])
+    return sizes + [Size.Fixed(RIGHT)]
+
+
+def time_span(n, width, ppi):
+    """(x0, x1) of the time panel in a figure ``width`` wide with n projections (same unit as width;
+    ``ppi``: width units per inch), as ``columns`` lays it out."""
+    fixed = (LEFT + GAP + PROJ_GAP * max(n - 1, 0) + RIGHT) * ppi
+    unit = max(width - fixed, 0.0) / (TIME_WEIGHT + n)
+    x0 = LEFT * ppi
+    return x0, x0 + TIME_WEIGHT * unit
+
+
+def time_axes(fig, n, rows=1, top=TOP):
+    """``rows`` time panels stacked (top first, sharing x) in the time column of ``columns(n)``; returns
+    (the axes, a function placing a further axes in column i, row j counted from the bottom)."""
+    vert = [Size.Fixed(BOTTOM)]
+    for j in range(rows):
+        vert += [Size.Scaled(1.0)] + ([Size.Fixed(0.12)] if j < rows - 1 else [])
+    divider = Divider(fig, (0.0, 0.0, 1.0, 1.0), columns(n), vert + [Size.Fixed(top)], aspect=False)
+
+    def add(nx, ny, **share):
+        ax = fig.add_axes((0.0, 0.0, 1.0, 1.0), **share)
+        ax.set_axes_locator(divider.new_locator(nx=nx, ny=ny))
+        return ax
+
+    axes = []
+    for j in reversed(range(rows)):  # top first
+        axes.append(add(1, 1 + 2 * j, **({"sharex": axes[0]} if axes else {})))
+    for ax in axes[:-1]:
+        ax.tick_params(labelbottom=False)
+    return axes, add
 
 
 def panel_row(fig, n, q_range, share_q):
@@ -59,10 +110,9 @@ def panel_row(fig, n, q_range, share_q):
     with warnings.catch_warnings():  # tearing down a shared log axis warns harmlessly
         warnings.simplefilter("ignore", UserWarning)
         fig.clear()
-    gs = fig.add_gridspec(1, 1 + n, width_ratios=[3.2] + [1.0] * n)
-    left = fig.add_subplot(gs[0, 0])
-    first = fig.add_subplot(gs[0, 1], sharey=left if share_q else None)
-    right = [first] + [fig.add_subplot(gs[0, 1 + i], sharey=first) for i in range(1, n)]
+    (left,), add = time_axes(fig, n)
+    first = add(3, 1, sharey=left if share_q else None)
+    right = [first] + [add(3 + 2 * i, 1, sharey=first) for i in range(1, n)]
     if not share_q:  # the left panel has no q axis: label the first projection
         first.set_ylim(*q_range)
         d_ticks(first, *q_range)

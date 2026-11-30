@@ -3,10 +3,11 @@ import re
 
 import numpy as np
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
-from .controls import ContrastRow, RangeRows, SmoothingRow, TimeSliders, canvas
-from .plots import Projection, broken, d_ticks, panel_row, smooth_series, style_time_axis, time_line
+from .controls import ContrastRow, GroupingBoxes, RangeRows, SmoothingRow, TimeSliders, canvas, make_row
+from .plots import (TIME_ROOM, Projection, broken, d_ticks, panel_row, smooth_series, style_time_axis, time_axes,
+                    time_line, time_span)
 from .normalization import find_beamlog, plan
 from .params import load_params
 from .recording import group_options, load_recording
@@ -44,23 +45,18 @@ class Viewer(QWidget):
     # ---------------------------------------------------------------- controls and layout
 
     def make_controls(self):
-        self.force_canvas, self.kymo_canvas = canvas(320), canvas(420)
-        self.track_canvas, self.height_canvas = canvas(620), canvas(620)
-        self.background_canvas = canvas(520)
-        self.peaks_edit = QLineEdit(placeholderText="all peaks")
-        self.peaks_edit.setToolTip("Comma-separated names or prefixes (M2 = M2, M2L, M2-H-21.2 ...; M1 is not M10; "
-                                   "Tn = every Tn). Capitals matter.")
-        self.peaks_edit.editingFinished.connect(self.redraw_tracks)
-        self.scale_box = QComboBox()
-        self.scale_box.setToolTip("Frames averaged (sliding mean) in the kymographs, projections and background. "
-                                  "U-Net and max-flow tracks and heights stay per frame.")
-        self.scale_box.currentTextChanged.connect(lambda _: self.redraw())
-        self.unmatched_box = QCheckBox("Show unmatched tracks", checked=True)
-        self.unmatched_box.setToolTip("U-Net and max-flow tracks that match no expected peak, named X1, X2, ... from the "
-                                      "centre out in each recording (dashed)")
-        self.unmatched_box.toggled.connect(lambda _: self.redraw_tracks())
+        self.force_canvas, self.kymo_canvas = canvas(320, constrained=False), canvas(420)
+        self.track_canvas, self.height_canvas = canvas(620, constrained=False), canvas(620, constrained=False)
+        self.background_canvas = canvas(520, constrained=False)
+        self.peaks_edits, self.unmatched_boxes = [], []  # linked copies: the one above the kymographs first
+        self.peaks_edit = self.new_peaks_edit()
+        self.scales = GroupingBoxes("Frames averaged (sliding mean) in the kymographs, projections and background. "
+                                    "U-Net and max-flow tracks and heights stay per frame.")
+        self.scales.changed.connect(self.redraw)
+        self.scale_box = self.scales.new_box()  # the one above the kymographs; each section has a copy
+        self.unmatched_box = self.new_unmatched_box()
 
-        self.time, self.contrast = TimeSliders(), ContrastRow()
+        self.time, self.contrast = TimeSliders(self.slider_span), ContrastRow()
         self.range, self.bg_range = RangeRows(), RangeRows(BG_D_NM)
         self.height_smooth = SmoothingRow("Smooth peak heights",
                                           "tracks.csv and the projection labels keep the measured heights",
@@ -75,6 +71,54 @@ class Viewer(QWidget):
         for control in (self.bg_range, self.background_smooth):
             control.changed.connect(self.redraw_background)
 
+    def new_peaks_edit(self):
+        """A copy of the peaks field; Enter (or leaving it) in one puts its text in all and redraws."""
+        edit = QLineEdit(placeholderText="all peaks")
+        edit.setToolTip("Comma-separated names or prefixes (M2 = M2, M2L, M2-H-21.2 ...; M1 is not M10; "
+                        "Tn = every Tn). Capitals matter.")
+        edit.editingFinished.connect(lambda: self.set_peaks(edit.text()))
+        self.peaks_edits.append(edit)
+        return edit
+
+    def set_peaks(self, text):
+        for e in self.peaks_edits:
+            e.setText(text)
+        self.redraw_tracks()
+
+    def new_unmatched_box(self):
+        """A copy of the unmatched-tracks box; toggling one toggles all."""
+        box = QCheckBox("Show unmatched tracks", checked=True)
+        box.setToolTip("U-Net and max-flow tracks that match no expected peak, named X1, X2, ... from the "
+                       "centre out in each recording (dashed)")
+        box.toggled.connect(self.set_unmatched)
+        self.unmatched_boxes.append(box)
+        return box
+
+    def set_unmatched(self, checked):
+        for box in self.unmatched_boxes:
+            with QSignalBlocker(box):
+                box.setChecked(checked)
+        self.redraw_tracks()
+
+    def section_controls(self, row):
+        """Peaks, unmatched tracks and grouping scale, at the right of a section's top row."""
+        edit = self.new_peaks_edit()
+        edit.setFixedWidth(220)
+        for w in (QLabel("   Peaks"), edit, QLabel(" "), self.new_unmatched_box(), QLabel("   Grouping scale"),
+                  self.scales.new_box()):
+            row.addWidget(w)
+        return row
+
+    @staticmethod
+    def add_section(layout, title, divider=True):
+        """A section's start: a line (not above the first) and its title."""
+        if divider:
+            layout.addSpacing(12)
+            layout.addWidget(QFrame(frameShape=QFrame.HLine, frameShadow=QFrame.Sunken))
+        subtitle = QLabel(title)
+        subtitle.setStyleSheet("font-weight: bold; font-size: 13pt")
+        layout.addWidget(subtitle)
+
     def make_layout(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -84,34 +128,35 @@ class Viewer(QWidget):
             controls.addWidget(w)
         controls.addWidget(self.unmatched_box)
 
+        self.add_section(layout, "Force, length traces", divider=False)
         layout.addWidget(self.force_canvas)
-        layout.addLayout(self.time.new_row())
+        layout.addWidget(self.time.new_row())
+        self.add_section(layout, "Kymographs")
         layout.addLayout(controls)
         layout.addWidget(self.kymo_canvas)
         kymo_row = QHBoxLayout()  # intensity cutoffs, then the d range on the right
         kymo_row.addLayout(self.contrast.row)
         kymo_row.addLayout(self.range.new_row(projection=False))
         layout.addLayout(kymo_row)
-        layout.addLayout(self.time.new_row())
-        for c, smoothing in ((self.track_canvas, None), (self.height_canvas, self.height_smooth)):
-            if smoothing:
-                layout.addLayout(smoothing.row)
+        layout.addWidget(self.time.new_row())
+        for title, c, top in (("Identified tracks", self.track_canvas, make_row(None)),
+                              ("Peak heights", self.height_canvas, self.height_smooth.row)):
+            self.add_section(layout, title)
+            layout.addLayout(self.section_controls(top))
             layout.addWidget(c)
-            layout.addLayout(self.time.new_row())
+            layout.addWidget(self.time.new_row())
             layout.addLayout(self.range.new_row(projection=True))
         self.add_background_section(layout)
 
     def add_background_section(self, layout):
-        """Set apart by a line and a subtitle; its range, at the top, is not linked to the others."""
-        subtitle = QLabel("Background intensity")
-        subtitle.setStyleSheet("font-weight: bold; font-size: 13pt")
-        layout.addSpacing(12)
-        layout.addWidget(QFrame(frameShape=QFrame.HLine, frameShadow=QFrame.Sunken))
-        layout.addWidget(subtitle)
+        """Its range, at the top, is not linked to the others."""
+        self.add_section(layout, "Background intensity")
         layout.addLayout(self.bg_range.new_row(projection=True))
+        self.background_smooth.row.addWidget(QLabel("Grouping scale"))
+        self.background_smooth.row.addWidget(self.scales.new_box())
         layout.addLayout(self.background_smooth.row)
         layout.addWidget(self.background_canvas)
-        layout.addLayout(self.time.new_row())
+        layout.addWidget(self.time.new_row())
 
     # ---------------------------------------------------------------- recordings
 
@@ -172,20 +217,17 @@ class Viewer(QWidget):
             self.hide()
             return
         self.projections, self.bg_projections = [], []  # the old ones, until the redraw
-        self.unmatched_box.setEnabled(self.any_per_frame())
+        for box in self.unmatched_boxes:
+            box.setEnabled(self.any_per_frame())
         self.t_max = max(r.t_end for r in self.recs)
         self.dt = min(r.dt for r in self.recs)
         last = max(0, round(self.t_max / self.dt) - 1)
         frame = min(max(int(self.t_cur / self.dt), 0), last)
-        self.time.set(frame, last)
+        self.time.set(frame, last, round(TIME_ROOM * self.t_max / self.dt))
+        self.time.place()
         self.t_cur = (frame + 0.5) * self.dt
 
-        options = [str(s) for s in group_options(self.recs)]
-        current = self.scale_box.currentText()
-        with QSignalBlocker(self.scale_box):
-            self.scale_box.clear()
-            self.scale_box.addItems(options)
-            self.scale_box.setCurrentText(current if keep_grouping and current in options else options[0])
+        self.scales.set_options([str(s) for s in group_options(self.recs)], keep_grouping)
         self.draw_force()
         self.show()
         self.redraw()
@@ -199,7 +241,14 @@ class Viewer(QWidget):
         return " / ".join(sorted({names[r.detector] for r in self.recs if r.detector in names}))
 
     def grouping(self):
-        return int(self.scale_box.currentText() or 1)
+        return self.scales.value
+
+    def slider_span(self, width):
+        """(x0, x1) of the time panels in a row ``width`` wide (the canvases are as wide as the viewer)."""
+        if not self.recs:
+            return None
+        c = self.track_canvas
+        return time_span(len(self.recs), width, c.figure.dpi / c.device_pixel_ratio)
 
     def q_range(self, rows):
         """(q_lo, q_hi) of the range applied in ``rows`` (RangeRows), else every recording's radius from/to."""
@@ -274,7 +323,7 @@ class Viewer(QWidget):
         if not keys:
             fig.text(0.5, 0.5, "no .ddf loaded", ha="center", va="center", color="grey")
             return
-        axes = fig.subplots(len(keys), 1, sharex=True, squeeze=False)[:, 0]
+        axes, _ = time_axes(fig, len(self.recs), rows=len(keys), top=0.15)  # lined up with the panels below
         for ax, key in zip(axes, keys):
             if key in ("I0", "I1"):
                 for r in beams:
@@ -284,12 +333,13 @@ class Viewer(QWidget):
             for r, tr in traces:
                 if tr["key"] == key:
                     ax.plot(tr["t"], tr["y"], lw=1.2, color=r.color, label=r.label)
-                    ax.set_ylabel(f"{key} ({tr['units']})")
-            ax.grid(axis="y", lw=0.6, color="#e9e9e9")
+                    ax.set_ylabel(f"{key} ({tr['units']})", fontsize=9)
+            style_time_axis(ax, self.t_max)
             self.force_lines.append(time_line(ax))
-        axes[0].legend(fontsize=8, frameon=False)
-        axes[-1].set_xlabel("time from trigger (s)")
-        axes[-1].set_xlim(0.0, self.t_max)
+        for ax in axes[:-1]:
+            ax.set_xlabel("")
+        axes[0].legend(fontsize=8, frameon=False, loc="upper left", bbox_to_anchor=(1.02, 1.0))  # where the projections are below
+        axes[-1].set_xlabel("time from trigger (s)", fontsize=9)
 
     def draw_kymos(self):
         fig = self.kymo_canvas.figure
@@ -362,7 +412,7 @@ class Viewer(QWidget):
         ax_h.set_title((f"{self.per_frame_name()} peak heights (per frame)" if per_frame else f"peak heights {at}") + self.height_smooth.note,
                        fontsize=9)
         for ax in (ax_t, ax_h):
-            style_time_axis(ax, self.t_max, left_labels=True)
+            style_time_axis(ax, self.t_max)
             if not any(self.shown):
                 ax.text(0.5, 0.5, "no tracks to show in range", transform=ax.transAxes, ha="center", color="grey")
         self.track_lines = [time_line(ax) for ax in (ax_t, ax_h)]

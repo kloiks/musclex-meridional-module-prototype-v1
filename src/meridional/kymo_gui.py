@@ -4,15 +4,15 @@
 
 Each row: a quadrant-folded (qf_results) folder, an optional .ddf force file and
 an output folder (default <qf folder>/kymo); empty rows are skipped.  "Clear second
-folder" empties row 2 and drops its recording from the viewer.  "Process patterns using" one of three
-detectors runs, per row:
+folder" empties row 2 and drops its recording from the viewer.  "Process" runs, per row, with the
+detector chosen in "Process patterns using" (U-Net by default):
     1. M3 calibration on the first frame  -> calibration.json, calibration_projection.png
     2. kymograph.make_kymograph           -> meridian_w<W>_g1.npy/.json/_log.png (one column per frame)
     3. kymo_force.kymo_force (if a .ddf)  -> ..._force.png/.json, _events.csv, _traces.csv
     4. the peak detection on the per-frame kymograph (tracks.csv, labels.csv named after
        config/expected_peaks.csv):
-       "Multiscale peak detection"  multiscale.process -> multiscale_w<W>/
        "U-Net peak detection"       unet.process       -> unet_w<W>/
+       "Multiscale peak detection"  multiscale.process -> multiscale_w<W>/
        "MaxFlow peak detection"     maxflow.process    -> maxflow_w<W>/ (guided by the
                                     multiscale anchors, so multiscale_w<W>/ is made too)
 A step whose data and settings have not changed (cache.py) is not repeated.
@@ -31,7 +31,7 @@ import sys
 import traceback
 
 from PySide6.QtCore import QSettings, Qt, QThread, Signal
-from PySide6.QtWidgets import (QApplication, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from . import maxflow
@@ -47,6 +47,21 @@ from .recording import Job
 from .viewer import Viewer
 
 MAX_ROWS = 3
+DETECTORS = (  # name in the list, module, tooltip; the first is the default
+    ("U-Net peak detection", unet,
+     "Find the peaks in single frames with the new_w61 U-Net"),
+    ("Multiscale peak detection", multiscale,
+     "Track the peaks by averaging frames to find weak peaks, then following them down to single frames"),
+    ("MaxFlow peak detection", maxflow,
+     "Find the multiscale anchors, then detect peaks in single frames inside corridors around the anchors "
+     "and link them by one global min-cost flow"),
+)
+PROCESS_STYLE = """
+QPushButton { background: #2f9e44; color: white; font-weight: bold; padding: 4px 18px; border: none; border-radius: 4px; }
+QPushButton:hover { background: #2b8a3e; }
+QPushButton:pressed { background: #237032; }
+QPushButton:disabled { background: #a8d5b2; }
+"""
 
 
 class Worker(QThread):
@@ -166,16 +181,17 @@ class KymoWindow(QWidget):
         self.add_button = button("+ Add third folder", self.toggle_third_row)
         self.clear_button = button("Clear second folder", self.clear_second_row,
                                    "Empty the second row and remove its kymograph from the viewer")
-        self.detector_buttons = [
-            button("Multiscale peak detection", lambda: self.run(multiscale),
-                   "Create the kymographs and track the peaks by averaging frames to find weak peaks, "
-                   "then following them down to single frames"),
-            button("U-Net peak detection", lambda: self.run(unet),
-                   "Create the kymographs and find the peaks in single frames with the new_w61 U-Net"),
-            button("MaxFlow peak detection", lambda: self.run(maxflow),
-                   "Create the kymographs, find the multiscale anchors, then detect peaks in single frames "
-                   "inside corridors around the anchors and link them by one global min-cost flow"),
-        ]
+        self.detector_box = QComboBox()
+        for i, (name, module, tip) in enumerate(DETECTORS):
+            self.detector_box.addItem(name, module)
+            self.detector_box.setItemData(i, tip, Qt.ToolTipRole)
+        self.detector_box.currentIndexChanged.connect(
+            lambda i: self.detector_box.setToolTip(DETECTORS[i][2]))
+        self.detector_box.setToolTip(DETECTORS[0][2])
+        self.process_button = button("Process", lambda: self.run(self.detector_box.currentData()),
+                                     "Create the kymographs (calibration, force) and detect the peaks "
+                                     "with the chosen method")
+        self.process_button.setStyleSheet(PROCESS_STYLE)
         self.log = QPlainTextEdit(readOnly=True)
         self.log.setMaximumHeight(120)
         self.viewer = Viewer()
@@ -198,7 +214,8 @@ class KymoWindow(QWidget):
         layout = QVBoxLayout(content)
         layout.addLayout(paths)
         layout.addLayout(lay_out(QHBoxLayout(), self.add_button, self.clear_button))
-        layout.addLayout(lay_out(QHBoxLayout(), QLabel("Process patterns using"), *self.detector_buttons))
+        layout.addLayout(lay_out(QHBoxLayout(), QLabel("Process patterns using"), self.detector_box,
+                                 self.process_button))
         lay_out(layout, self.log, self.viewer)
         scroll = QScrollArea(widgetResizable=True)
         scroll.setWidget(content)
@@ -277,7 +294,7 @@ class KymoWindow(QWidget):
         self.attempt("Viewer", lambda: self.viewer.load([result for _, result in self.results]))
 
     def set_running(self, running):
-        for b in self.detector_buttons + [self.clear_button]:
+        for b in (self.detector_box, self.process_button, self.clear_button):
             b.setEnabled(not running)
 
 

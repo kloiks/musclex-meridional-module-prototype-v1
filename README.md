@@ -27,7 +27,7 @@ meridional-gui            # or: python -m meridional
 ## Using the GUI
 
 - Pick 1–3 `qf_results` folders, each with an optional `.ddf` and output folder (default `<qf folder>/kymo`)
-- Click a detector next to **Process patterns using**
+- Choose a detector next to **Process patterns using** (default U-Net) and click **Process**
 - Settings, stored in `config/`:
   - **Expected peaks…**: peak names and d-spacings
   - **Parameters…**: strip width, tracker settings, frames to exclude
