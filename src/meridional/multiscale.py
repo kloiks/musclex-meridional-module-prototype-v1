@@ -47,7 +47,7 @@ from .labels import label_tracks, read_expected_peaks, write_labels
 # the multiscale_v3_c4_sc3 settings
 DEFAULTS = dict(
     rmin=40, rmax=1400, background="grouped", bg_method="hull", bg_comp2="lorentzian", bg_neg_weight=10.0,
-    smooth=1, snr_floor=1.0, noise_win=51, noise_pct=25.0, min_sep=3,
+    smooth_b=1, smooth_p=1, snr_floor=1.0, noise_win=51, noise_pct=25.0, min_sep=3,
     snr_coarse=3.0, snr_fine=1.1, corridor=4.0, base=2, min_cov=0.5, seed_anchors="yes",
     dark_fraction=0.05, drop_pad=1,
     tol_pct=1.0, min_frames=5,

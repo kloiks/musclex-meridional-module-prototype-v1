@@ -281,7 +281,7 @@ class TestUnetCache(unittest.TestCase):
             for same in (dict(), dict(snr_coarse=9.0), dict(corridor=9.0), dict(noise_win=9), dict(base=3),
                          dict(dark_fraction=0.06), dict(tol_pct=3.0)):
                 self.assertFalse(rerun(**same), same)
-            for other in (dict(unet_threshold=0.5), dict(rmax=150), dict(smooth=3), dict(background="averaged")):
+            for other in (dict(unet_threshold=0.5), dict(rmax=150), dict(smooth_b=3), dict(smooth_p=3), dict(background="averaged")):
                 self.assertTrue(rerun(**other), other)
 
 

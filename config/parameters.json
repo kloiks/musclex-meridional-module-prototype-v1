@@ -5,7 +5,8 @@
   "bg_method": "hull",
   "bg_comp2": "lorentzian",
   "bg_neg_weight": 10.0,
-  "smooth": 1,
+  "smooth_b": 10,
+  "smooth_p": 1,
   "snr_floor": 1.0,
   "noise_win": 51,
   "noise_pct": 25.0,
@@ -43,7 +44,7 @@
   "pos_lo": 0,
   "pos_hi": 1200,
   "stretch": 1.4,
-  "norm_i0": true,
-  "norm_between": "eq_bg",
+  "norm_i0": false,
+  "norm_between": "none",
   "norm_frames": "2-20"
 }

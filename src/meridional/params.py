@@ -20,6 +20,8 @@ DEFAULTS = dict(multiscale.DEFAULTS, **unet.DEFAULTS, **maxflow.DEFAULTS,
 def load_params():
     """The saved parameters; missing keys use the defaults, unknown ones are dropped."""
     saved = cache.read_json(PARAMS_JSON)
+    if "smooth" in saved:  # before smooth_b / smooth_p: one smoothing for both
+        saved = dict({"smooth_b": saved["smooth"], "smooth_p": saved["smooth"]}, **saved)
     return {k: saved.get(k, default) for k, default in DEFAULTS.items()}
 
 

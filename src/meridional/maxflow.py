@@ -10,9 +10,9 @@ its shifts-and-doublets comparison as defaults.
    folder.  Anchors with a resolution scale of at most ``maxflow_guide_max_res`` are kept; each
    one's r(t) is read at the multiscale scale nearest ``maxflow_guide_scale``, interpolated over
    the frames where it was not found, so the corridor moves with the peak.
-2. Detection: peaks of every single frame (baseline and noise as multiscale, smoothing
-   ``maxflow_smooth``) with SNR >= ``maxflow_min_snr``, kept only within ``maxflow_corridor`` px
-   of a kept anchor.  Frame detection needs a low threshold for faint peaks; the corridors
+2. Detection: peaks of every single frame (baseline and noise as multiscale, the profile
+   smoothed by ``maxflow_smooth`` in place of smooth_p) with SNR >= ``maxflow_min_snr``, kept
+   only within ``maxflow_corridor`` px of a kept anchor.  Frame detection needs a low threshold for faint peaks; the corridors
    stop that low threshold from letting noise through everywhere.
 3. Linking: one min-cost flow over the whole recording (Zhang, Li & Nevatia 2008).  Every
    detection is a node; a track is a unit of flow source -> detections -> sink, costing
@@ -97,7 +97,7 @@ def load_guide(guide_dir, p, n_frames):
 
 def detect_frames(kymo, pos, p, ref):
     """Detections inside the corridors, as one dict of arrays in frame order (``frame`` = column)."""
-    q = dict(p, smooth=p["maxflow_smooth"], snr_floor=p["maxflow_min_snr"])
+    q = dict(p, smooth_p=p["maxflow_smooth"], snr_floor=p["maxflow_min_snr"])
     det = multiscale.detect_level(kymo, pos, q, shared_background(kymo, pos, q))
     if len(ref):
         inside = (np.abs(det["r"] - ref[:, det["t"]]) <= p["maxflow_corridor"]).any(axis=0)

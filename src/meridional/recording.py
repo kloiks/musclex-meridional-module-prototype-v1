@@ -30,7 +30,7 @@ class Job(NamedTuple):
 class Grouping(NamedTuple):
     """Position x frame arrays at one grouping."""
     grouped: np.ndarray      # sliding mean, as the tracker saw it
-    profiles: np.ndarray     # ... smoothed along r
+    profiles: np.ndarray     # ... smoothed along r (smooth_p)
     backgrounds: np.ndarray  # each column's own hull or fit
     flats: np.ndarray        # profiles minus the background the tracker subtracted
 
@@ -113,7 +113,7 @@ class Recording:
         """The arrays at the current grouping, computed once."""
         if self.s not in self._groupings:
             grouped = multiscale.bin_time(self.base, self.s)
-            profiles = np.column_stack([smoothed(col, self.params["smooth"]) for col in grouped.T])
+            profiles = np.column_stack([smoothed(col, self.params["smooth_p"]) for col in grouped.T])
             backgrounds = column_backgrounds(grouped, self.pos, self.params)
             subtracted = backgrounds if self.shared is None else self.shared[:, None]
             self._groupings[self.s] = Grouping(grouped, profiles, backgrounds, profiles - subtracted)

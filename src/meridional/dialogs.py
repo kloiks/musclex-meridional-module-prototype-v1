@@ -36,7 +36,7 @@ PARAM_GROUPS = [
                          ("unet_min_length", "Min detected frames of a track", None)]),
     ("Max-flow detection (guided by multiscale anchors)", [
         ("maxflow_min_snr", "Detection SNR in single frames", None),
-        ("maxflow_smooth", "Smoothing (px)", None),
+        ("maxflow_smooth", "Profile smoothing (px)", None),
         ("maxflow_guide_max_res", "Guide anchors: max resolution scale", None),
         ("maxflow_guide_scale", "Guide anchors: r(t) read at scale", None),
         ("maxflow_corridor", "Corridor half-width around anchors (px)", None),
@@ -50,7 +50,7 @@ PARAM_GROUPS = [
         ("maxflow_min_length", "Min detected frames of a track", None)]),
     ("Multiscale detection", [("rmin", "Radius from (px)", None),
                               ("rmax", "Radius to (px)", None),
-                              ("smooth", "Smoothing (px)", None),
+                              ("smooth_p", "Profile smoothing (px)", None),
                               ("snr_floor", "Detection SNR floor", None),
                               ("noise_win", "Noise window (px)", None),
                               ("noise_pct", "Noise percentile", None),
@@ -359,6 +359,13 @@ class BackgroundDialog(QDialog):
         choice_box, self.choices = radio_group("Computed from", self.CHOICES, params["background"])
         fit_box = self.fit_box(params)
         method_box.layout().addWidget(fit_box)
+        self.smooth_b = QSpinBox(minimum=1, maximum=999, value=int(params["smooth_b"]))
+        self.smooth_b.setToolTip("Box smoothing (px) of the profile the background is estimated from; "
+                                 "1 = the raw profile. The background is subtracted from the profile "
+                                 "smoothed by 'Profile smoothing' (Parameters).")
+        smooth_row = QFormLayout()
+        smooth_row.addRow("Smoothing before estimating (px)", self.smooth_b)
+        method_box.layout().addLayout(smooth_row)
         self.methods["fit"].toggled.connect(fit_box.setEnabled)
         fit_box.setEnabled(self.methods["fit"].isChecked())
         layout = QVBoxLayout(self)
@@ -382,7 +389,7 @@ class BackgroundDialog(QDialog):
 
     def save(self):
         save_params({"background": checked(self.choices), "bg_method": checked(self.methods),
-                     "bg_comp2": self.comp2.currentData(), "bg_neg_weight": self.neg_weight.value()})
+                     "bg_comp2": self.comp2.currentData(), "bg_neg_weight": self.neg_weight.value(), "smooth_b": self.smooth_b.value()})
         self.accept()
 
 

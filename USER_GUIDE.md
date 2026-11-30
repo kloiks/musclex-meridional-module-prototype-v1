@@ -64,6 +64,7 @@ An M3 set by hand is kept in later runs, unless you change the strip width.
 | Background | Convex hull | **Convex hull**: a line stretched under the profile. **Fit**: a smooth curve fitted to the profile |
 | Component 2 (Fit only) | Lorentzian | Shape of the second part of the curve: Lorentzian, power law or stretched exponential |
 | Oversubtraction penalty (Fit only) | 10 | Higher = the curve is kept more strictly below the data |
+| Smoothing before estimating (px) | 1 | The background is found on a copy of the profile smoothed this much; 1 = off. It is then subtracted from the profile as smoothed by **Profile smoothing** (Parameters), by default the raw profile |
 | Computed from | Each grouped projection | **Each grouped projection**: the background may change with time. **The averaged profile**: one background for the whole recording |
 
 ### Normalization…
@@ -113,7 +114,7 @@ Type frames and ranges such as `0-1, 40-60`. Frames are **numbered from 0**. The
 | Setting | Default | Meaning |
 |---|---|---|
 | Detection SNR in single frames | 1.5 | How strong a peak must be in one frame |
-| Smoothing (px) | 5 | Smooths each profile along the radius before detection |
+| Profile smoothing (px) | 5 | Smooths each profile along the radius before detection (in place of the multiscale Profile smoothing; the background is still found as set in Background…) |
 | Guide anchors: max resolution scale | 8 | Use multiscale peaks found at this many frames averaged or fewer |
 | Guide anchors: r(t) read at scale | 8 | The corridor follows each anchor's position at this scale |
 | Corridor half-width around anchors (px) | 8 | Peaks further than this from every anchor are ignored |
@@ -139,7 +140,7 @@ Type frames and ranges such as `0-1, 40-60`. Frames are **numbered from 0**. The
 | Setting | Default | Meaning |
 |---|---|---|
 | Radius from / to (px) | 40 / 1400 | Where to look for peaks. *Also used by U-Net* |
-| Smoothing (px) | 1 | Smooths each profile along the radius; 1 = off. *For U-Net it affects peak heights only* |
+| Profile smoothing (px) | 1 | Smooths the profile the background is subtracted from, along the radius; 1 = off, so peak positions, heights and widths are measured on the raw profile. *For U-Net it affects peak heights only* |
 | Detection SNR floor | 1.0 | Anything weaker is never considered a peak |
 | Noise window (px) | 51 | Size of the region used to measure the noise around each point |
 | Noise percentile | 25 | Which part of the local variation is used to estimate the noise; a low value keeps peaks from counting as noise |

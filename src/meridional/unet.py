@@ -35,7 +35,7 @@ from .labels import label_tracks, read_expected_peaks, unmatched_names, write_la
 MODEL = os.path.join(ROOT, "models", "new_w61.pt")
 DEFAULTS = dict(unet_threshold=0.4, unet_gate=10, unet_memory=10, unet_min_length=20)
 # the keys that change tracks or heights; the blank-frame settings count through dropped_frames
-KEYS = list(DEFAULTS) + ["rmin", "rmax", "background", "bg_method", "bg_comp2", "bg_neg_weight", "smooth"]
+KEYS = list(DEFAULTS) + ["rmin", "rmax", "background", "bg_method", "bg_comp2", "bg_neg_weight", "smooth_b", "smooth_p"]
 
 
 # ------------------------------------------------------------------ model
@@ -164,7 +164,7 @@ def peak_heights(kymo, pos, r, p):
     """Height of each (track x frame) position above the baseline the viewer subtracts."""
     shared = shared_background(kymo, pos, p)
     bg = column_backgrounds(kymo, pos, p) if shared is None else shared[:, None]
-    flat = np.column_stack([smoothed(col, p["smooth"]) for col in kymo.T]) - bg
+    flat = np.column_stack([smoothed(col, p["smooth_p"]) for col in kymo.T]) - bg
     height = np.full(r.shape, np.nan)
     for t in range(r.shape[1]):
         ok = np.isfinite(r[:, t])

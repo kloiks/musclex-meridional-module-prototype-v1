@@ -1,7 +1,11 @@
 """Background (convex hull or fitted smooth curve) and noise of meridional profiles.
 
 Shared by calibrate_m3.py, multiscale.py, unet.py and the viewer.  ``p`` is the parameter dict
-(bg_method, bg_comp2, bg_neg_weight, background, smooth, noise_win, noise_pct).
+(bg_method, bg_comp2, bg_neg_weight, background, smooth_b, smooth_p, noise_win, noise_pct).
+
+Two box smoothings along r: the background b1 is estimated from the profile smoothed by
+``smooth_b``, and subtracted from the profile smoothed by ``smooth_p`` (1 = the raw profile):
+flat = smoothed(p1, smooth_p) - background(smoothed(p1, smooth_b)).
 """
 import numpy as np
 from scipy.interpolate import PchipInterpolator
@@ -33,15 +37,14 @@ def convex_hull_subtract(y, start):
     return out
 
 
-def flatten(profile, smooth, background=None):
-    """Profile minus its own convex hull, or minus a given background."""
-    p = smoothed(profile, smooth)
-    return convex_hull_subtract(p, 0) if background is None else p - background
+def flatten(profile, smooth_p, background):
+    """The profile smoothed by smooth_p, minus the background."""
+    return smoothed(profile, smooth_p) - background
 
 
-def hull_background(profile, smooth):
-    """The convex-hull background that flatten() removes from ``profile``."""
-    p = smoothed(profile, smooth)
+def hull_background(profile, smooth_b):
+    """The convex-hull background of ``profile`` smoothed by smooth_b (never above it)."""
+    p = smoothed(profile, smooth_b)
     return p - convex_hull_subtract(p, 0)
 
 
@@ -118,12 +121,12 @@ def fit_background(profile, r, comp2, neg_weight, init=None):
 
 
 def fitted_backgrounds(ks, pos, p):
-    """Fitted background of every column of ``ks`` (smoothed as detect() sees it), each fit
+    """Fitted background of every column of ``ks`` (each smoothed by smooth_b), each fit
     warm-started from the previous column's; identical neighbouring columns are fitted once."""
     out = np.empty(ks.shape)
     params, last = None, None
     for t in range(ks.shape[1]):
-        col = smoothed(ks[:, t], p["smooth"])
+        col = smoothed(ks[:, t], p["smooth_b"])
         if last is not None and np.array_equal(col, last):
             out[:, t] = out[:, t - 1]
             continue
@@ -138,7 +141,7 @@ def column_backgrounds(ks, pos, p):
     """The background each column's own baseline removes (hull or fit), as columns."""
     if p["bg_method"] == "fit":
         return fitted_backgrounds(ks, pos, p)
-    return np.column_stack([hull_background(ks[:, t], p["smooth"]) for t in range(ks.shape[1])])
+    return np.column_stack([hull_background(ks[:, t], p["smooth_b"]) for t in range(ks.shape[1])])
 
 
 def shared_background(kymo, pos, p):
@@ -162,7 +165,10 @@ def local_noise(flat, win, pct, ref=None, smooth=1):
 
 
 def profile_noise(profile, p, background=None):
-    """(flat, sigma): the baseline-removed profile and its local noise, as detect() sees them."""
-    flat = flatten(profile, p["smooth"], background)
-    ref = flatten(profile, 1, background) if p["smooth"] > 1 else None
-    return flat, local_noise(flat, p["noise_win"], p["noise_pct"], ref, p["smooth"])
+    """(flat, sigma): the baseline-removed profile and its local noise, as detect() sees them.
+    ``background`` None = the convex hull of this profile (smoothed by smooth_b)."""
+    if background is None:
+        background = hull_background(profile, p["smooth_b"])
+    flat = flatten(profile, p["smooth_p"], background)
+    ref = flatten(profile, 1, background) if p["smooth_p"] > 1 else None
+    return flat, local_noise(flat, p["noise_win"], p["noise_pct"], ref, p["smooth_p"])
