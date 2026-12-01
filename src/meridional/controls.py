@@ -202,14 +202,17 @@ class GroupingBoxes(QObject):
                 box.setCurrentText(text)
         self.changed.emit()
 
-    def set_options(self, options, keep):
-        """Offer ``options`` (texts); keep the current one if asked and offered, else the first."""
+    def set_options(self, options, keep, preferred=None):
+        """Offer ``options`` (texts); keep the current one if asked and offered, else ``preferred``
+        if offered, else the first."""
         current = self.boxes[0].currentText()
+        choice = (current if keep and current in options else
+                  preferred if preferred in options else options[0])
         for box in self.boxes:
             with QSignalBlocker(box):
                 box.clear()
                 box.addItems(options)
-                box.setCurrentText(current if keep and current in options else options[0])
+                box.setCurrentText(choice)
 
     @property
     def value(self):
@@ -246,7 +249,7 @@ class RangeRows(QObject):
                 make_button("Show whole", self.clear_range))
 
     def x_items(self):
-        scale = make_combo(["log", "linear"])
+        scale = make_combo(["linear", "log"])
         scale.currentTextChanged.connect(self.set_scale)
         lo = make_edit("x from", lambda: self.apply_x(lo, hi))
         hi = make_edit("x to", lambda: self.apply_x(lo, hi))

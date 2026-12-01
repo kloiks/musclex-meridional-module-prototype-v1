@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """GUI: M3 calibration, meridional kymographs, force overlay and peak tracking
-(multiscale or U-Net) for one to three qf folders.
+(multiscale or U-Net) for one to four qf folders.
 
 Each row: a quadrant-folded (qf_results) folder, an optional .ddf force file and
 an output folder (default <qf folder>/kymo); empty rows are skipped.  "Clear second
@@ -46,7 +46,8 @@ from .params import PEAKS_CSV, load_params
 from .recording import Job
 from .viewer import Viewer
 
-MAX_ROWS = 3
+MAX_ROWS = 4
+ORDINALS = ("first", "second", "third", "fourth")
 DETECTORS = (  # name in the list, module, tooltip; the first is the default
     ("U-Net peak detection", unet,
      "Find the peaks in single frames with the new_w61 U-Net"),
@@ -132,12 +133,13 @@ class Row:
             self.qf.setText(path)
 
     def pick_ddf(self):
-        """Opens in the parent of this row's qf folder; falls back to the last .ddf folder
-        (remembered across sessions)."""
+        """Opens in the folder that holds this row's qf folder, so a .ddf picked for another
+        recording does not send it elsewhere; without a qf folder, in the current .ddf's folder or
+        the last .ddf folder (remembered across sessions)."""
         settings = QSettings("musclex", "meridional-kymo")
         qf = self.qf.text().strip()
-        start = (self.ddf.text() or (os.path.dirname(os.path.normpath(qf)) if qf else "")
-                 or settings.value("last_ddf_dir", ""))
+        start = (os.path.dirname(os.path.normpath(qf)) if qf else "") or self.ddf.text().strip() \
+            or settings.value("last_ddf_dir", "")
         path, _ = QFileDialog.getOpenFileName(self.parent, "Force file", start,
                                               "DDF files (*.ddf);;All files (*)")
         if path:
@@ -178,7 +180,8 @@ class KymoWindow(QWidget):
         self.grid = QGridLayout()
         self.rows = [Row(self, self.grid, 0), Row(self, self.grid, 1, self.first_qf_parent)]
         self.rows[1].qf.setPlaceholderText("optional")
-        self.add_button = button("+ Add third folder", self.toggle_third_row)
+        self.add_button = button("", self.add_row)
+        self.remove_button = button("", self.remove_row)
         self.clear_button = button("Clear second folder", self.clear_second_row,
                                    "Empty the second row and remove its kymograph from the viewer")
         self.detector_box = QComboBox()
@@ -196,6 +199,7 @@ class KymoWindow(QWidget):
         self.log.setMaximumHeight(120)
         self.viewer = Viewer()
         self.make_layout()
+        self.update_row_buttons()
         self.resize(1400, 1000)
 
     def make_layout(self):
@@ -213,7 +217,8 @@ class KymoWindow(QWidget):
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.addLayout(paths)
-        layout.addLayout(lay_out(QHBoxLayout(), self.add_button, self.clear_button))
+        layout.addLayout(lay_out(QHBoxLayout(), self.add_button, self.remove_button,
+                                 self.clear_button))
         layout.addLayout(lay_out(QHBoxLayout(), QLabel("Process patterns using"), self.detector_box,
                                  self.process_button))
         lay_out(layout, self.log, self.viewer)
@@ -222,17 +227,32 @@ class KymoWindow(QWidget):
         QVBoxLayout(self).addWidget(scroll)
 
     def first_qf_parent(self):
-        """Start folder for rows 2 and 3: the grandparent of the first row's qf folder."""
+        """Start folder for rows 2 to 4: the grandparent of the first row's qf folder."""
         qf = self.rows[0].qf.text().strip()
         return os.path.dirname(os.path.dirname(os.path.normpath(qf))) if qf else ""
 
-    def toggle_third_row(self):
+    def add_row(self):
         if len(self.rows) < MAX_ROWS:
             self.rows.append(Row(self, self.grid, len(self.rows), self.first_qf_parent))
-            self.add_button.setText("− Remove third folder")
-        else:
-            self.rows.pop().remove(self.grid)
-            self.add_button.setText("+ Add third folder")
+        self.update_row_buttons()
+
+    def remove_row(self):
+        """Remove the last row (never the first two), and its kymograph from the viewer."""
+        if len(self.rows) > 2:
+            row = self.rows.pop()
+            row.remove(self.grid)
+            if row in self.loaded:
+                i = self.loaded.index(row)
+                del self.loaded[i]
+                self.attempt("Viewer", lambda: self.viewer.remove(i))
+        self.update_row_buttons()
+
+    def update_row_buttons(self):
+        n = len(self.rows)
+        self.add_button.setText(f"+ Add {ORDINALS[min(n, MAX_ROWS - 1)]} folder")
+        self.add_button.setVisible(n < MAX_ROWS)
+        self.remove_button.setText(f"− Remove {ORDINALS[n - 1]} folder")
+        self.remove_button.setVisible(n > 2)
 
     def clear_second_row(self):
         row = self.rows[1]
@@ -294,7 +314,8 @@ class KymoWindow(QWidget):
         self.attempt("Viewer", lambda: self.viewer.load([result for _, result in self.results]))
 
     def set_running(self, running):
-        for b in (self.detector_box, self.process_button, self.clear_button):
+        for b in (self.detector_box, self.process_button, self.clear_button, self.add_button,
+                  self.remove_button):
             b.setEnabled(not running)
 
 

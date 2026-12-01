@@ -23,7 +23,7 @@ are removed before the pyramid is built; frame numbers written out are the input
 
 Anchors are then named after the expected peaks (config/expected_peaks.csv:
 name, d_nm, tol_pct), one-to-one and closest first; the window is tol_pct % of
-d_nm (blank = ``tol_pct``, 1 % by default), capped at half the gap to the
+d_nm (blank = ``tol_pct``, 1.25 % by default), capped at half the gap to the
 neighbouring peak.
 
 Writes to ``out_dir``: run.json, multiscale.npz (per-scale r/height of every
@@ -47,10 +47,10 @@ from .labels import label_tracks, read_expected_peaks, write_labels
 # the multiscale_v3_c4_sc3 settings
 DEFAULTS = dict(
     rmin=40, rmax=1400, background="grouped", bg_method="hull", bg_comp2="lorentzian", bg_neg_weight=10.0,
-    smooth_b=1, smooth_p=1, snr_floor=1.0, noise_win=51, noise_pct=25.0, min_sep=3,
+    smooth_b=10, smooth_p=1, snr_floor=1.0, noise_win=51, noise_pct=25.0, min_sep=3,
     snr_coarse=3.0, snr_fine=1.1, corridor=4.0, base=2, min_cov=0.5, seed_anchors="yes",
     dark_fraction=0.05, drop_pad=1,
-    tol_pct=1.0, min_frames=5,
+    tol_pct=1.25, min_frames=5,
 )
 # the keys that change the tracking (labelling is redone on every run)
 TRACK_KEYS = [k for k in DEFAULTS if k not in ("tol_pct", "min_frames")]

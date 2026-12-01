@@ -13,7 +13,7 @@ PARAMS_JSON = os.path.join(CONFIG, "parameters.json")
 PEAKS_CSV = os.path.join(CONFIG, "expected_peaks.csv")
 
 DEFAULTS = dict(multiscale.DEFAULTS, **unet.DEFAULTS, **maxflow.DEFAULTS,
-                width=20, m3_rmin=250, d_m3=D_M3_NM, pos_lo=0, pos_hi=1200, stretch=1.4,
+                width=20, grouping=4, m3_rmin=250, d_m3=D_M3_NM, pos_lo=0, pos_hi=1200, stretch=1.4,
                 norm_i0=False, norm_between="none", norm_frames="2-20",  # Normalization dialog
                 gauss_group_pct=4.0, gauss_pad_pct=3.0, gauss_rest_frames="2-20")  # Gaussian peak fitting (viewer)
 
@@ -28,6 +28,7 @@ def load_params():
 
 def save_params(values):
     """Update config/parameters.json with ``values``, keeping the other keys."""
+    merged = dict(load_params(), **values)  # read before opening: "w" empties the file
     os.makedirs(CONFIG, exist_ok=True)
     with open(PARAMS_JSON, "w") as f:
-        json.dump(dict(load_params(), **values), f, indent=2)
+        json.dump(merged, f, indent=2)

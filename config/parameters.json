@@ -19,7 +19,7 @@
   "seed_anchors": "yes",
   "dark_fraction": 0.05,
   "drop_pad": 1,
-  "tol_pct": 1.0,
+  "tol_pct": 1.25,
   "min_frames": 5,
   "unet_threshold": 0.4,
   "unet_gate": 10,
@@ -39,6 +39,7 @@
   "maxflow_c_exit": 5.0,
   "maxflow_min_length": 10,
   "width": 20,
+  "grouping": 2,
   "m3_rmin": 250,
   "d_m3": 14.34,
   "pos_lo": 0,
@@ -48,6 +49,6 @@
   "norm_between": "none",
   "norm_frames": "2-20",
   "gauss_group_pct": 6.0,
-  "gauss_pad_pct": 4.0,
+  "gauss_pad_pct": 3.0,
   "gauss_rest_frames": "2-20"
 }

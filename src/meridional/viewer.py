@@ -10,10 +10,10 @@ from .controls import (ContrastRow, GroupingBoxes, RangeRows, SmoothingRow, Time
 from .plots import (GAUSS_MODES, TIME_ROOM, GaussProjection, Projection, broken, d_ticks, panel_row, smooth_series,
                     style_time_axis, time_axes, time_line, time_span)
 from .normalization import find_beamlog, plan
-from .params import load_params
+from .params import load_params, save_params
 from .recording import group_options, load_recording
 
-COLORS = ("#2b7fff", "#e8590c", "#2f9e44")
+COLORS = ("#2b7fff", "#e8590c", "#2f9e44", "#ae3ec9")
 UNMATCHED_COLOR = "#7a3fb5"
 NO_FRAME = "frame dropped\nor outside"  # shown on the projections
 SMOOTH_FRAMES = 10  # default window of the plotted peak heights and background
@@ -67,6 +67,7 @@ class Viewer(QWidget):
         self.scales = GroupingBoxes("Frames averaged (sliding mean) in the kymographs, projections and background. "
                                     "U-Net and max-flow tracks and heights stay per frame.")
         self.scales.changed.connect(self.redraw)
+        self.scales.changed.connect(lambda: save_params({"grouping": self.grouping()}))  # kept for the next run
         self.scale_box = self.scales.new_box()  # the one above the kymographs; each section has a copy
         self.unmatched_box = self.new_unmatched_box()
 
@@ -274,7 +275,8 @@ class Viewer(QWidget):
         self.time.place()
         self.t_cur = (frame + 0.5) * self.dt
 
-        self.scales.set_options([str(s) for s in group_options(self.recs)], keep_grouping)
+        self.scales.set_options([str(s) for s in group_options(self.recs)], keep_grouping,
+                                str(load_params()["grouping"]))  # the grouping last chosen
         self.draw_force()
         self.show()
         self.redraw()

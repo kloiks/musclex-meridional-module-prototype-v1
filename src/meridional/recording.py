@@ -307,7 +307,9 @@ def load_recording(label, npy, ddf_path, track_dir, color):
     with np.load(os.path.join(track_dir, f"{detector}.npz")) as data:
         scales, frames, r, height = (data[k] for k in ("scales", "frames", "r", "height"))
     kymo, pos, meta = load_kymograph(npy)
-    params = dict(multiscale.DEFAULTS, **{k: run[k] for k in multiscale.TRACK_KEYS if k in run})
+    # the settings the tracking used; those it did not record: the current ones (not the code defaults)
+    params = dict({k: v for k, v in load_params().items() if k in multiscale.DEFAULTS},
+                  **{k: run[k] for k in multiscale.TRACK_KEYS if k in run})
     keep = (pos >= params["rmin"]) & (pos <= params["rmax"])
 
     ddf, traces = load_traces(ddf_path) if ddf_path else (None, [])
