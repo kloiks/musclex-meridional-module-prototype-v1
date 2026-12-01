@@ -48,5 +48,8 @@
   "maxflow_min_length": 10,
   "norm_i0": false,
   "norm_between": "none",
-  "norm_frames": "2-20"
+  "norm_frames": "2-20",
+  "gauss_group_pct": 4.0,
+  "gauss_pad_pct": 3.0,
+  "gauss_rest_frames": "2-20"
 }

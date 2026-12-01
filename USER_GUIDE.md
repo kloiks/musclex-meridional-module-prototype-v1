@@ -164,9 +164,17 @@ Type frames and ranges such as `0-1, 40-60`. Frames are **numbered from 0**. The
 | Default tolerance (% of d) | 1.0 | Used where **Expected peaks…** has no value of its own |
 | Min frames of a labelled track | 5 | Shorter tracks are not named |
 
+**Gaussian peak fitting** (the viewer only; changes take effect at the next redraw)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Fit together within (% of d) | 4.0 | Tracks whose median d are closer than this, also in a chain, are fitted together on one linear background (C21 and C22 are 3.6 % apart) |
+| Window padding (% of d) | 3.0 | The fit window reaches this far beyond the outermost peaks of a group (at least 5 px) |
+| Resting frames (fixed background) | 2-20 | Frames (from 0) averaged to set the background, which is then the same in every frame. Excluded frames are skipped; if none is left, all frames are averaged |
+
 ## The plots
 
-From top to bottom: force and length, kymographs, peak positions, peak heights, background. Each recording has its own colour. Beside the positions, heights and background are **projections**: the intensity profile at the selected time. The dotted line on a multiscale projection is the strength a peak needs.
+From top to bottom: force and length, kymographs, peak positions, peak heights, Gaussian peak fitting, background. Each recording has its own colour. Beside the positions, heights and background are **projections**: the intensity profile at the selected time. The dotted line on a multiscale projection is the strength a peak needs.
 
 Time starts at the trigger, or at the first frame without a `.ddf`. The frame time is read from the `*_master.h5` file next to the image folder; without one, **5 ms is assumed**.
 
@@ -181,6 +189,11 @@ Time starts at the trigger, or at the first frame without a `.ddf`. The frame ti
 | projections x | Scale (log or linear) and limits of the projections. **Apply** sets, **Auto** fits |
 | Smooth peak heights | Smooths the height lines over time; default 10 frames, 1 = off |
 | Smooth background | Same, for the background lines |
+| Show (Gaussian peak fitting) | Integrated intensity, width (FWHM) or height of the fitted peaks over time |
+| Smooth fitted values | Smooths the fitted lines over time; default 10 frames, 1 = off |
+| Time panel y (Gaussian peak fitting) | Scale (auto: log for intensity and height, linear for width) and limits of the left panel, e.g. to hide a failed fit's extreme values. **Apply** sets, **Auto** fits again; changing the scale or what is shown fits again too |
+
+**Gaussian peak fitting: integrated intensity, width, height.** Every tracked peak in each frame (at the grouping scale) is fitted with a Gaussian on a straight background line. The background is **fixed for the whole sequence**, so a change in the background does not change the fitted values: it is found once, on the average of the resting frames (default 2-20). That average gives the curved background (hull or fit, as set in **Background…**), which is subtracted from every frame, and, for each group of peaks, the straight line under them. Groups and fit windows are set from each track's median position; tracks within 4 % of each other in d share one line and are fitted together. In each frame only the Gaussians of the peaks found there are fitted. Width is the FWHM in nm⁻¹; integrated intensity is the area of the Gaussian in I·nm⁻¹; height is measured from the line. The projections show each fit: the line dashed, the sum of the Gaussians dark, each Gaussian faint. The measured value is marked: a horizontal bar (height), a vertical bar at half height (width) or a filled area (integrated intensity). Fitting takes a few seconds per recording the first time a grouping is shown; it is not repeated after that.
 
 Smoothing changes the plotted lines only, not the saved data. The **Background intensity** section has its own range (default 3–80 nm), which also sets where the background area is measured.
 
@@ -195,6 +208,7 @@ Smoothing changes the plotted lines only, not the saved data. The **Background i
 | `meridian_w<W>_g1_force.png`, `.json`, `_events.csv`, `_traces.csv` | With a `.ddf`: figure, its settings, event times, force and length per sample |
 | `multiscale_w<W>/`, `unet_w<W>/` or `maxflow_w<W>/` | `tracks.csv` (peak positions and heights), `labels.csv` (names), `run.json` (settings used), `.npz` (data for the plots) |
 | `maxflow_w<W>/events.csv` | Splits and merges the max-flow tracker found |
+| `<tracker>_w<W>/gaussian_fits_s<s>.csv` | Gaussian fits at grouping `s`, one row per peak and frame: d, height, FWHM, area, the fixed background line (`bg_line_fitted` = 0 where the resting fit failed and the line joins the window's ends), fit window. Written by the viewer; uses the current normalization |
 | `excluded_frames.json` | Frames to exclude, if you edited the list |
 | `equator_w<W>_g1.npy`, `.json` | Equatorial strip per frame, for **Normalization…** |
 

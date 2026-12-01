@@ -7,11 +7,14 @@ from typing import NamedTuple
 import numpy as np
 
 from . import cache
+from . import gaussfit
 from . import multiscale
 from .background import column_backgrounds, profile_noise, shared_background, smoothed
 from .ddf import column_time, from_trigger, load_traces
+from .frames import format_frames, parse_frames
 from .kymograph import load_kymograph, recording_name
 from .labels import unmatched_names
+from .params import load_params
 
 GROUPS = (1, 2, 4, 8, 16)  # frame groupings always on offer, whatever the tracker and its scales
 
@@ -43,6 +46,27 @@ class Column(NamedTuple):
     sigma: np.ndarray
 
 
+class RestBackground(NamedTuple):
+    """The background fixed for the Gaussian fits, from the average of the resting frames."""
+    hull: np.ndarray     # subtracted from every frame (as the Background... settings find it)
+    flat: np.ndarray     # the resting average minus the hull
+    sigma: np.ndarray
+    cols: np.ndarray     # the kept frames averaged (indices)
+    note: str            # "" or why other frames were used
+
+
+class GaussFits(NamedTuple):
+    """The Gaussian fits of every tracked peak at one grouping (gaussfit)."""
+    area: np.ndarray     # track x kept frame; NaN: not tracked there, or the fit failed
+    fwhm: np.ndarray
+    height: np.ndarray
+    centre: np.ndarray   # q
+    clusters: list       # per kept frame: [ClusterFit]
+    plan: list           # [gaussfit.Cluster], fixed for the sequence
+    lines: list          # per Cluster: (a, b, fitted to the resting profile)
+    rest: RestBackground
+
+
 class Peak(NamedTuple):
     x: float       # background-subtracted intensity at the peak
     q: float
@@ -70,6 +94,7 @@ class Recording:
     unmatched: dict       # track -> X1, X2, ... (U-Net, max-flow)
     npy: str = ""         # the kymograph file (its folder is the output folder)
     qf: str = ""          # the quadrant-folded images
+    track_dir: str = ""   # the tracker's output folder (gaussian_fits_s*.csv go there)
     s: int = 1            # frames grouped in the current view
     k: int = 0            # index of the tracker scale whose tracks it shows
     _groupings: dict = field(default_factory=dict)
@@ -84,6 +109,8 @@ class Recording:
         self.t_end = self.n_source * self.dt
         self.shared = shared_background(self.base, self.pos, self.params)  # None: one per column
         self._column = {int(f): i for i, f in enumerate(self.frames)}
+        self._gauss = {}  # (grouping, group_pct, pad_pct, rest frames) -> GaussFits
+        self._rest = {}   # rest frames -> RestBackground
 
     # ---------------------------------------------------------------- normalisation
 
@@ -94,7 +121,7 @@ class Recording:
         self.base = self.raw_base * self.factors
         self.height = self.raw_height * self.factors
         self.shared = shared_background(self.base, self.pos, self.params)
-        self._groupings = {}
+        self._groupings, self._gauss, self._rest = {}, {}, {}
 
     # ---------------------------------------------------------------- grouping
 
@@ -118,6 +145,109 @@ class Recording:
             subtracted = backgrounds if self.shared is None else self.shared[:, None]
             self._groupings[self.s] = Grouping(grouped, profiles, backgrounds, profiles - subtracted)
         return self._groupings[self.s]
+
+    @staticmethod
+    def gauss_settings():
+        p = load_params()
+        return float(p["gauss_group_pct"]), float(p["gauss_pad_pct"]), str(p["gauss_rest_frames"])
+
+    def has_gauss(self):
+        """Whether the Gaussian fits at the current grouping and settings are computed already."""
+        return (self.s, *self.gauss_settings()) in self._gauss
+
+    def rest_background(self, rest_text):
+        """RestBackground of the kept frames listed in ``rest_text`` (e.g. "2-20"); all kept frames if
+        none of them is kept or the list cannot be read."""
+        if rest_text not in self._rest:
+            note = ""
+            try:
+                cols = np.flatnonzero(np.isin(self.frames, parse_frames(rest_text)))
+            except ValueError as e:
+                cols, note = np.empty(0, int), f"resting frames: {e}"
+            if not cols.size:
+                cols = np.arange(len(self.frames))
+                note = note or f"no resting frame {rest_text} kept"
+                note += ": all frames averaged"
+            mean = self.base[:, cols].mean(axis=1)
+            hull = column_backgrounds(mean[:, None], self.pos, self.params)[:, 0]
+            flat, sigma = profile_noise(mean, self.params, hull)
+            self._rest[rest_text] = RestBackground(hull, flat, sigma, cols, note)
+        return self._rest[rest_text]
+
+    def gauss_column(self, col):
+        """(flat, sigma) of a frame at the current grouping minus the fixed resting hull, as fitted."""
+        return profile_noise(self.view.grouped[:, col], self.params,
+                             self.rest_background(self.gauss_settings()[2]).hull)
+
+    @property
+    def gauss(self):
+        """GaussFits at the current grouping: every peak tracked (at scale k) in each kept frame,
+        fitted on the profile minus the resting hull, on its cluster's line fixed from the resting
+        average; computed once, then written to <tracking folder>/gaussian_fits_s<s>.csv."""
+        group_pct, pad_pct, rest_text = settings = self.gauss_settings()
+        key = (self.s, *settings)
+        if key not in self._gauss:
+            r = self.r[self.k] * self.inv  # q
+            rest = self.rest_background(rest_text)
+            tracks = np.flatnonzero(np.isfinite(r).any(axis=1))
+            dq = float(np.median(np.diff(self.q)))
+            plan = gaussfit.plan_clusters(tracks, np.nanmedian(r[tracks], axis=1), group_pct, pad_pct, dq)
+            rest_q = {}
+            for a in tracks:
+                at_rest = r[a, rest.cols]
+                rest_q[a] = float(np.nanmedian(at_rest if np.isfinite(at_rest).any() else r[a]))
+            lines = gaussfit.rest_lines(self.q, rest.flat, rest.sigma, plan, rest_q)
+
+            arrays = {name: np.full(r.shape, np.nan) for name in ("area", "fwhm", "height", "centre")}
+            per_frame, prev = [], {}
+            for col in range(len(self.frames)):
+                flat, sigma = profile_noise(self.view.grouped[:, col], self.params, rest.hull)
+                peaks = {int(a): float(r[a, col]) for a in np.flatnonzero(np.isfinite(r[:, col]))}
+                fits, prev = gaussfit.fit_frame(self.q, flat, sigma, peaks, plan, lines, prev)
+                for fit in fits:
+                    for i, a in enumerate(fit.tracks):
+                        if fit.ok:
+                            for name, v in (("area", fit.area), ("fwhm", fit.fwhm), ("height", fit.amp),
+                                            ("centre", fit.mu)):
+                                arrays[name][a, col] = v[i]
+                per_frame.append(fits)
+            self._gauss[key] = GaussFits(clusters=per_frame, plan=plan, lines=lines, rest=rest, **arrays)
+            self.write_gauss(self._gauss[key])
+        return self._gauss[key]
+
+    def name_of(self, a):
+        return self.labels.get(a) or self.unmatched.get(a) or ""
+
+    def write_gauss(self, fits):
+        """<tracking folder>/gaussian_fits_s<s>.csv; skipped if the folder cannot be written."""
+        if not self.track_dir:
+            return
+        path = os.path.join(self.track_dir, f"gaussian_fits_s{self.s}.csv")
+        try:
+            with open(path, "w", newline="") as f:
+                rest = format_frames(self.frames[fits.rest.cols])
+                f.write(f"# Gaussian fits on a linear background, grouping {self.s}, tracker scale "
+                        f"{int(self.scales[self.k])}; intensities {'normalised' if self.norm_note else 'as measured'}"
+                        f"{self.norm_note}; q, fwhm in nm^-1, area in I nm^-1\n"
+                        f"# background fixed for all frames (hull and each cluster's line) from the average of "
+                        f"frames {rest}{'; ' + fits.rest.note if fits.rest.note else ''}; bg_line_fitted = 0: "
+                        f"the resting fit failed, the line joins the window's ends\n")
+                w = csv.writer(f)
+                w.writerow(["frame", "time_s", "track", "name", "cluster", "d_nm", "q", "height", "fwhm_q", "area",
+                            "bg_intercept", "bg_slope", "bg_q_centre", "bg_line_fitted", "window_q_lo", "window_q_hi",
+                            "ok"])
+                cluster_of = {a: j for j, cl in enumerate(fits.plan) for a in cl.tracks}
+                for col, clusters in enumerate(fits.clusters):
+                    for fit in clusters:
+                        j = cluster_of[fit.tracks[0]]
+                        for i, a in enumerate(fit.tracks):
+                            w.writerow([int(self.frames[col]), f"{self.times[col]:.6g}", a, self.name_of(a), j,
+                                        f"{1.0 / fit.mu[i]:.6g}", f"{fit.mu[i]:.6g}", f"{fit.amp[i]:.6g}",
+                                        f"{fit.fwhm[i]:.6g}", f"{fit.area[i]:.6g}", f"{fit.a:.6g}", f"{fit.b:.6g}",
+                                        f"{fit.qc:.6g}", int(fits.lines[j][2]), f"{fit.q_lo:.6g}", f"{fit.q_hi:.6g}",
+                                        int(fit.ok)])
+        except OSError:
+            pass
 
     # ---------------------------------------------------------------- at one time
 
@@ -186,7 +316,7 @@ def load_recording(label, npy, ddf_path, track_dir, color):
                      inv=meta["inv_nm_per_pixel"], detector=detector, params=params, n_source=kymo.shape[1],
                      frames=frames, pos=pos[keep], base=kymo[keep][:, frames], scales=scales, r=r, height=height,
                      labels=labels, unmatched=unmatched_names(r[0], labels) if detector != "multiscale" else {},
-                     npy=npy, qf=images_folder(npy, meta))
+                     npy=npy, qf=images_folder(npy, meta), track_dir=track_dir)
 
 
 def images_folder(npy, meta):

@@ -5,6 +5,9 @@ import numpy as np
 from matplotlib.ticker import MaxNLocator, NullFormatter
 from mpl_toolkits.axes_grid1 import Divider, Size
 
+from .gaussfit import curves
+from .recording import Peak
+
 TIME_COLOR = "#d93025"
 LABEL_PT = 7  # font size of the peak labels on the projections
 # Columns of every figure with a time panel (inches; the time panel and the projections share the rest
@@ -143,11 +146,13 @@ def spread_labels(ys, min_gap, lo=0.0, hi=1.0):
 
 class Projection:
     """A recording's profile at the slider time (intensity across, q up).  ``what``: "d" or "height"
-    (background-subtracted, its peaks labelled with that), or "bg" (with its background)."""
+    (background-subtracted, its peaks labelled with that), "bg" (with its background) or "gauss"
+    (GaussProjection)."""
 
     def __init__(self, ax, rec, what, values, log, xlim):
         """x is log or linear, from ``xlim`` or (None) fitted to ``values``."""
         self.ax, self.what, self.notes = ax, what, []
+        self.fmt = "{:.3g}"  # of the values in the peak labels (not "d")
         self.auto = self.fitted_xlim(values[np.isfinite(values)].ravel(), log)
         if log:
             ax.set_xscale("log")
@@ -209,8 +214,73 @@ class Projection:
         for p, (x0, y0), y1 in zip(peaks, home, rows):
             clear = home[np.abs(home[:, 1] - y1) < line, 0].max(initial=x0)  # start right of any dot in this row
             moved = abs(y1 - y0) > 0.25 * line or clear > x0
-            text = f"{p.name} {1.0 / p.q:.2f}" if self.what == "d" else f"{p.name} {p.height:.3g}"
+            value = f"{1.0 / p.q:.2f}" if self.what == "d" else self.fmt.format(p.height)
+            text = f"{p.name} {value}"
             leader = dict(arrowstyle="-", lw=0.5, color="grey", relpos=(0, 0.5), shrinkA=1, shrinkB=2)
             self.notes.append(ax.annotate(
                 text, (p.x, p.q), xytext=(max(clear, x0) + (14 if moved else 5) * point, y1),
                 textcoords="axes fraction", va="center", fontsize=LABEL_PT, arrowprops=leader if moved else None))
+
+
+GAUSS_MODES = {  # dropdown text -> (GaussFits field, left axis label, label format, log y)
+    "Integrated intensity": ("area", "integrated intensity (I·nm⁻¹)", "{:.3g}", True),
+    "Width (FWHM)": ("fwhm", "FWHM (nm⁻¹)", "{:.2e}", False),
+    "Height": ("height", "height above the fixed linear background", "{:.3g}", True),
+}
+FIT_COLOR = "#222222"
+
+
+class GaussProjection(Projection):
+    """The profile at the slider time minus the resting hull, with the Gaussian fits: each cluster's
+    linear background, fixed from the resting frames (dashed), the sum of its Gaussians (dark), each Gaussian (faint) and, for the
+    shown peaks, the quantity measured: the height (horizontal line), the FWHM (vertical line at half
+    height) or the area (filled)."""
+
+    def __init__(self, ax, rec, values, log, xlim):
+        super().__init__(ax, rec, "gauss", values, log, xlim)
+        self.color, self.artists = rec.color, []
+        self.extra.set_linestyle("--")  # unused; stands for the linear backgrounds in the legend
+
+    def clear(self, message=""):
+        for a in self.artists:
+            a.remove()
+        self.artists = []
+        super().clear(message)
+
+    def show_fits(self, q, flat, clusters, mode, names, q_range):
+        """``clusters``: the ClusterFits of this frame; ``names``: {track: name} of the shown peaks;
+        ``mode``: a GAUSS_MODES key."""
+        self.clear()
+        self.line.set_data(self.clip(flat), q)
+        key, _, fmt, _ = GAUSS_MODES[mode]
+        ax, peaks = self.ax, []
+        for fit in clusters:
+            qq, line, comps, total = curves(fit, q)
+            if line is None:
+                continue
+            self.artists += ax.plot(self.clip(line), qq, color="grey", ls="--", lw=0.9)
+            self.artists += ax.plot(self.clip(total), qq, color=FIT_COLOR, lw=0.9)
+            for i, (a, comp) in enumerate(zip(fit.tracks, comps)):
+                if len(comps) > 1:
+                    self.artists += ax.plot(self.clip(comp), qq, color=FIT_COLOR, lw=0.6, alpha=0.35)
+                if a not in names or not q_range[0] <= fit.mu[i] <= q_range[1]:
+                    continue
+                mu, amp, half = fit.mu[i], fit.amp[i], fit.fwhm[i] / 2.0
+                base = float(fit.line(mu))
+                self.highlight(key, qq, line, comp, mu, base, amp, half)
+                value = {"area": fit.area, "fwhm": fit.fwhm, "height": fit.amp}[key][i]
+                peaks.append(Peak(float(self.clip(base + amp)), float(mu), names[a], float(value)))
+        self.marks.set_offsets(np.array([(p.x, p.q) for p in peaks]).reshape(-1, 2))
+        self.fmt = fmt
+        self.label_peaks(peaks)
+
+    def highlight(self, key, qq, line, comp, mu, base, amp, half):
+        ax, style = self.ax, dict(color=self.color, lw=1.6, solid_capstyle="butt")
+        if key == "height":
+            self.artists += ax.plot(self.clip(np.array([base, base + amp])), [mu, mu], **style)
+        elif key == "fwhm":
+            x = float(self.clip(base + amp / 2.0))
+            self.artists += ax.plot([x, x], [mu - half, mu + half], **style)
+        else:
+            self.artists.append(ax.fill_betweenx(qq, self.clip(line), self.clip(comp), color=self.color,
+                                                 alpha=0.25, lw=0))

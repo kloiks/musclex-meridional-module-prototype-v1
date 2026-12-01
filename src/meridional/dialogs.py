@@ -63,6 +63,9 @@ PARAM_GROUPS = [
                              ("seed_anchors", "Seed anchors at expected peaks", ("yes", "no"))]),
     ("Labelling", [("tol_pct", "Default tolerance (% of d)", None),
                    ("min_frames", "Min frames of a labelled track", None)]),
+    ("Gaussian peak fitting", [("gauss_group_pct", "Fit together within (% of d)", None),
+                               ("gauss_pad_pct", "Window padding (% of d)", None),
+                               ("gauss_rest_frames", "Resting frames (fixed background)", None)]),
 ]
 MINIMUMS = {"base": 2}  # the other numbers start at 0
 
@@ -298,6 +301,9 @@ class ParametersDialog(QDialog):
         if choices:
             w = QComboBox()
             w.addItems(choices)
+        elif isinstance(DEFAULTS[key], str):  # a frame list
+            w = QLineEdit()
+            w.setToolTip("Frames from 0, e.g. 2-20")
         elif isinstance(DEFAULTS[key], int):
             w = QSpinBox(minimum=MINIMUMS.get(key, 0), maximum=100000)
         else:
@@ -308,6 +314,8 @@ class ParametersDialog(QDialog):
         for key, w in self.widgets.items():
             if isinstance(w, QComboBox):
                 w.setCurrentText(str(values[key]))
+            elif isinstance(w, QLineEdit):
+                w.setText(str(values[key]))
             else:
                 w.setValue(values[key])
 
@@ -331,9 +339,18 @@ class ParametersDialog(QDialog):
             except ValueError as e:
                 QMessageBox.warning(self, "Frames to exclude", f"{r['label']}: {e}")
                 return
+        for key, w in self.widgets.items():
+            if isinstance(w, QLineEdit):
+                try:
+                    if not parse_frames(w.text()):
+                        raise ValueError("no frames given")
+                except ValueError as e:
+                    QMessageBox.warning(self, "Parameters", f"Resting frames: {e}")
+                    return
         for out, frames in lists:
             save_excluded(out, frames)
-        save_params({key: w.currentText() if isinstance(w, QComboBox) else w.value()
+        save_params({key: w.currentText() if isinstance(w, QComboBox) else
+                     w.text().strip() if isinstance(w, QLineEdit) else w.value()
                      for key, w in self.widgets.items()})
         self.accept()
 

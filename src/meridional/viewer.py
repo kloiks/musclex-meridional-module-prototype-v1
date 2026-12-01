@@ -2,12 +2,13 @@
 import re
 
 import numpy as np
-from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtWidgets import QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
-from .controls import ContrastRow, GroupingBoxes, RangeRows, SmoothingRow, TimeSliders, canvas, make_row
-from .plots import (TIME_ROOM, Projection, broken, d_ticks, panel_row, smooth_series, style_time_axis, time_axes,
-                    time_line, time_span)
+from .controls import (ContrastRow, GroupingBoxes, RangeRows, SmoothingRow, TimeSliders, canvas, make_button,
+                       make_combo, make_edit, make_row, number)
+from .plots import (GAUSS_MODES, TIME_ROOM, GaussProjection, Projection, broken, d_ticks, panel_row, smooth_series,
+                    style_time_axis, time_axes, time_line, time_span)
 from .normalization import find_beamlog, plan
 from .params import load_params
 from .recording import group_options, load_recording
@@ -17,6 +18,7 @@ UNMATCHED_COLOR = "#7a3fb5"
 NO_FRAME = "frame dropped\nor outside"  # shown on the projections
 SMOOTH_FRAMES = 10  # default window of the plotted peak heights and background
 BG_D_NM = ("3", "80")  # default d range (nm) of the background section
+GAUSS_TITLE = "Gaussian peak fitting: integrated intensity, width, height"
 trapezoid = getattr(np, "trapezoid", None) or np.trapz  # np.trapezoid is NumPy >= 2.0
 
 
@@ -32,14 +34,17 @@ class Viewer(QWidget):
         self.shown = []         # per recording: the [(track, name)] drawn
         self.projections = []   # per recording: its Projections of the tracks and the heights
         self.bg_projections = []  # per recording: its Projection of the background section
+        self.gauss_projections = []  # per recording: its GaussProjection
         self.force_lines, self.kymo_lines, self.track_lines, self.bg_lines = [], [], [], []  # at the slider time
+        self.gauss_lines = []
         self.t_cur, self.t_max, self.dt = 0.0, 1.0, 1.0
         p = load_params()  # the Normalization dialog's settings; logs: kymograph .npy -> log chosen
         self.norm = dict(logs={}, use_i0=bool(p["norm_i0"]), method=p["norm_between"], frames=p["norm_frames"])
         self.norm_error = ""  # why the between-sequence normalisation could not be applied
         self.make_controls()
         self.make_layout()
-        self.track_canvas.mpl_connect("resize_event", self.respace_labels)
+        for c in (self.track_canvas, self.gauss_canvas):
+            c.mpl_connect("resize_event", self.respace_labels)
         self.hide()
 
     # ---------------------------------------------------------------- controls and layout
@@ -48,6 +53,15 @@ class Viewer(QWidget):
         self.force_canvas, self.kymo_canvas = canvas(320, constrained=False), canvas(420)
         self.track_canvas, self.height_canvas = canvas(620, constrained=False), canvas(620, constrained=False)
         self.background_canvas = canvas(520, constrained=False)
+        self.gauss_canvas = canvas(620, constrained=False)
+        self.gauss_mode = make_combo(list(GAUSS_MODES))
+        self.gauss_mode.setToolTip("What the time panel shows; the projections show the fits and mark it")
+        self.gauss_mode.currentTextChanged.connect(lambda _: self.set_gauss_ylim(None))  # other units
+        self.gauss_ylim = None  # (lo, hi) of the time panel's y axis typed in; None: fitted
+        self.gauss_yscale = make_combo(["auto", "log", "linear"])
+        self.gauss_yscale.setToolTip("auto: log for integrated intensity and height, linear for width")
+        self.gauss_yscale.currentTextChanged.connect(lambda _: self.set_gauss_ylim(None))
+        self.gauss_ylo, self.gauss_yhi = (make_edit(text, self.apply_gauss_ylim) for text in ("y from", "y to"))
         self.peaks_edits, self.unmatched_boxes = [], []  # linked copies: the one above the kymographs first
         self.peaks_edit = self.new_peaks_edit()
         self.scales = GroupingBoxes("Frames averaged (sliding mean) in the kymographs, projections and background. "
@@ -63,6 +77,10 @@ class Viewer(QWidget):
                                           SMOOTH_FRAMES)
         self.background_smooth = SmoothingRow("Smooth background", "the subtracted background stays the same",
                                               SMOOTH_FRAMES)
+        self.gauss_smooth = SmoothingRow("Smooth fitted values",
+                                         "gaussian_fits_s*.csv and the projection labels keep the fitted values",
+                                         SMOOTH_FRAMES)
+        self.gauss_smooth.changed.connect(self.redraw_gauss)
         self.time.moved.connect(lambda frame: self.set_time((frame + 0.5) * self.dt))
         self.time.stepped.connect(lambda n: self.time.move(n * self.grouping()))
         self.contrast.changed.connect(self.redraw_kymos)
@@ -146,7 +164,36 @@ class Viewer(QWidget):
             layout.addWidget(c)
             layout.addWidget(self.time.new_row())
             layout.addLayout(self.range.new_row(projection=True))
+        self.add_gauss_section(layout)
         self.add_background_section(layout)
+
+    def add_gauss_section(self, layout):
+        """Its range is the tracks' and heights'."""
+        self.add_section(layout, GAUSS_TITLE)
+        top = self.gauss_smooth.row
+        top.insertWidget(0, self.gauss_mode)
+        top.insertWidget(0, QLabel("Show"))
+        layout.addLayout(self.section_controls(top))
+        layout.addWidget(self.gauss_canvas)
+        layout.addWidget(self.time.new_row())
+        layout.addLayout(self.range.new_row(projection=True))
+        layout.addLayout(make_row("Time panel y", self.gauss_yscale, "from", self.gauss_ylo, "to", self.gauss_yhi,
+                                  make_button("Apply", self.apply_gauss_ylim),
+                                  make_button("Auto", lambda: self.set_gauss_ylim(None)), None))
+
+    def apply_gauss_ylim(self):
+        """The typed y range of the Gaussian time panel, or fitted if it is unusable on its scale."""
+        a, b = number(self.gauss_ylo), number(self.gauss_yhi)
+        usable = a is not None and b is not None and a < b and (a > 0 or not self.gauss_log())
+        self.set_gauss_ylim((a, b) if usable else None)
+
+    def set_gauss_ylim(self, lim):
+        self.gauss_ylim = lim
+        self.redraw_gauss()
+
+    def gauss_log(self):
+        scale = self.gauss_yscale.currentText()
+        return GAUSS_MODES[self.gauss_mode.currentText()][3] if scale == "auto" else scale == "log"
 
     def add_background_section(self, layout):
         """Its range, at the top, is not linked to the others."""
@@ -216,7 +263,7 @@ class Viewer(QWidget):
         if not self.recs:
             self.hide()
             return
-        self.projections, self.bg_projections = [], []  # the old ones, until the redraw
+        self.projections, self.bg_projections, self.gauss_projections = [], [], []  # the old ones, until the redraw
         for box in self.unmatched_boxes:
             box.setEnabled(self.any_per_frame())
         self.t_max = max(r.t_end for r in self.recs)
@@ -287,7 +334,15 @@ class Viewer(QWidget):
         self.shown = [r.tracks(self.q_shown, wanted, unmatched) for r in self.recs]
         self.draw_kymos()
         self.draw_tracks()
-        self.show_fitted_x(self.range, [p for ps in self.projections for p in ps])
+        self.draw_gauss()
+        self.show_fitted_x(self.range, [p for ps in self.projections for p in ps] + self.gauss_projections)
+        self.set_time(self.t_cur)
+
+    def redraw_gauss(self):
+        """The Gaussian fit section only (its view or smoothing changed)."""
+        if not self.recs or len(self.shown) != len(self.recs):
+            return
+        self.draw_gauss()
         self.set_time(self.t_cur)
 
     def redraw_background(self):
@@ -423,11 +478,71 @@ class Viewer(QWidget):
         h = smooth_series(r.height[r.k, a], r.frames, self.height_smooth.window)
         h = np.where(np.isfinite(rr) & (h > 0), h, np.nan)
         for ax, y in ((ax_t, rr * r.inv), (ax_h, h)):
-            self.plot_track(ax, r, rr, y, lw=1.3, color=r.color, ls="--" if a in r.unmatched else "-")
-            seen = np.flatnonzero(np.isfinite(y))
-            for i, text, side in ((seen[0], f"{name} ", "right"), (seen[-1], f" {name}", "left")) if len(seen) else ():
-                ax.text(r.times[i], y[i], text, ha=side, va="center", fontsize=7, color=r.color, clip_on=True)
+            self.plot_named(ax, r, a, name, rr, y)
         return h[np.isfinite(h)]
+
+    def plot_named(self, ax, r, a, name, rr, y):
+        """Track a's values y (where rr is detected), named at both ends."""
+        self.plot_track(ax, r, rr, y, lw=1.3, color=r.color, ls="--" if a in r.unmatched else "-")
+        seen = np.flatnonzero(np.isfinite(y))
+        for i, text, side in ((seen[0], f"{name} ", "right"), (seen[-1], f" {name}", "left")) if len(seen) else ():
+            ax.text(r.times[i], y[i], text, ha=side, va="center", fontsize=7, color=r.color, clip_on=True)
+
+    def fit_all(self):
+        """Fit the recordings not yet fitted at this grouping (seconds each), with a busy cursor."""
+        todo = [r for r in self.recs if not r.has_gauss()]
+        if not todo:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for r in todo:
+                r.gauss
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def draw_gauss(self):
+        """The chosen fitted quantity of the shown tracks over time beside each recording's
+        background-subtracted profile at the slider time with its fits."""
+        self.fit_all()
+        mode = self.gauss_mode.currentText()
+        key, label, _, _ = GAUSS_MODES[mode]
+        log = self.gauss_log()
+        ax_g, right = panel_row(self.gauss_canvas.figure, len(self.recs), self.q_shown, share_q=False)
+        values = []
+        for r, shown in zip(self.recs, self.shown):
+            series = getattr(r.gauss, key)
+            for a, name in shown:
+                v = smooth_series(series[a], r.frames, self.gauss_smooth.window)
+                v = np.where(np.isfinite(v) & (v > 0), v, np.nan)
+                self.plot_named(ax_g, r, a, name, series[a], v)
+                values.append(v[np.isfinite(v)])
+        values = np.concatenate([np.empty(0)] + values)
+        inside = [(r.q >= self.q_shown[0]) & (r.q <= self.q_shown[1]) for r in self.recs]
+        self.gauss_projections = [GaussProjection(ax, r, (r.view.profiles - r.gauss.rest.hull[:, None])[band],
+                                                  self.range.log, self.range.xlim)
+                                  for r, ax, band in zip(self.recs, right, inside)]
+        pr = self.gauss_projections[0]
+        pr.ax.legend([pr.extra], ["fixed linear background\n(resting frames)"], fontsize=6, loc="lower right",
+                     frameon=False)
+        if log:
+            ax_g.set_yscale("log")
+        if self.gauss_ylim is not None:
+            ax_g.set_ylim(*self.gauss_ylim)
+        elif values.size:
+            lo, hi = np.percentile(values, (1.0, 100.0))  # a near-zero fit would squash a log axis
+            ax_g.set_ylim(*((lo / 2.0, hi * 2.0) if log else (0.0, hi * 1.15)))
+        for edit, v in zip((self.gauss_ylo, self.gauss_yhi), ax_g.get_ylim()):  # show the range in use
+            edit.setText(f"{v:.4g}")
+        ax_g.set_ylabel(label, fontsize=9)
+        rest = self.recs[0].gauss_settings()[2]
+        notes = "; ".join(f"{r.label}: {r.gauss.rest.note}" for r in self.recs if r.gauss.rest.note)
+        ax_g.set_title(f"Gaussian fits at grouping scale {self.grouping()}: {mode.lower()}{self.gauss_smooth.note}\n"
+                       f"background fixed from the average of resting frames {rest}" + (f" ({notes})" if notes else ""),
+                       fontsize=9)
+        style_time_axis(ax_g, self.t_max)
+        if not any(self.shown):
+            ax_g.text(0.5, 0.5, "no tracks to show in range", transform=ax_g.transAxes, ha="center", color="grey")
+        self.gauss_lines = [time_line(ax_g)]
 
     def draw_background(self):
         """The background over time (integrated over the section's range, from each grouped profile's
@@ -466,15 +581,17 @@ class Viewer(QWidget):
         if not self.recs:
             return
         self.t_cur = t
-        for line in self.force_lines + self.kymo_lines + self.track_lines + self.bg_lines:
+        for line in self.force_lines + self.kymo_lines + self.track_lines + self.bg_lines + self.gauss_lines:
             line.set_xdata([t, t])
         for r, shown, projections in zip(self.recs, self.shown, self.projections):
             self.show_projections(r, shown, projections, r.column_at(t))
         for r, pr in zip(self.recs, self.bg_projections):
             self.show_background(r, pr, r.column_at(t))
+        for r, shown, pr in zip(self.recs, self.shown, self.gauss_projections):
+            self.show_gauss(r, dict(shown), pr, r.column_at(t))
         self.time.set_text(f"{t:.4f} s")
         for c in (self.force_canvas, self.kymo_canvas, self.track_canvas, self.height_canvas,
-                  self.background_canvas):
+                  self.gauss_canvas, self.background_canvas):
             c.draw_idle()
 
     def show_projections(self, r, shown, projections, col):
@@ -487,6 +604,13 @@ class Viewer(QWidget):
         threshold = r.threshold * c.sigma if r.detector == "multiscale" else None  # the multiscale acceptance SNR
         for pr in projections:
             pr.show(r.q, c.flat, threshold, peaks)
+
+    def show_gauss(self, r, names, pr, col):
+        if col is None:
+            pr.clear(NO_FRAME)
+            return
+        pr.show_fits(r.q, r.gauss_column(col)[0], r.gauss.clusters[col], self.gauss_mode.currentText(), names,
+                     self.q_shown)
 
     @staticmethod
     def show_background(r, pr, col):
