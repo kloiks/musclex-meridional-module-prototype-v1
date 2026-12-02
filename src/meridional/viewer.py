@@ -3,7 +3,8 @@ import re
 
 import numpy as np
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from .controls import (ContrastRow, GroupingBoxes, RangeRows, SmoothingRow, TimeSliders, canvas, make_button,
                        make_combo, make_edit, make_row, number)
@@ -129,14 +130,29 @@ class Viewer(QWidget):
         return row
 
     @staticmethod
-    def add_section(layout, title, divider=True):
-        """A section's start: a line (not above the first) and its title."""
+    def add_section(layout, title, divider=True, collapsed=False):
+        """A section's start: a line (not above the first) and its title, which folds the section away
+        when clicked.  Returns the layout the section's contents go in."""
         if divider:
             layout.addSpacing(12)
             layout.addWidget(QFrame(frameShape=QFrame.HLine, frameShadow=QFrame.Sunken))
-        subtitle = QLabel(title)
-        subtitle.setStyleSheet("font-weight: bold; font-size: 13pt")
-        layout.addWidget(subtitle)
+        header = QToolButton(text=title, checkable=True, checked=not collapsed)
+        header.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        header.setStyleSheet("QToolButton { font-weight: bold; font-size: 13pt; border: none }")
+        header.setToolTip("Click to show or hide this section")
+        body = QWidget(visible=not collapsed)
+        inner = QVBoxLayout(body)
+        inner.setContentsMargins(0, 0, 0, 0)
+
+        def toggle(shown):
+            header.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
+            body.setVisible(shown)
+
+        toggle(not collapsed)
+        header.toggled.connect(toggle)
+        layout.addWidget(header)
+        layout.addWidget(body)
+        return inner
 
     def make_layout(self):
         layout = QVBoxLayout(self)
@@ -147,30 +163,30 @@ class Viewer(QWidget):
             controls.addWidget(w)
         controls.addWidget(self.unmatched_box)
 
-        self.add_section(layout, "Force, length traces", divider=False)
-        layout.addWidget(self.force_canvas)
-        layout.addWidget(self.time.new_row())
-        self.add_section(layout, "Kymographs")
-        layout.addLayout(controls)
-        layout.addWidget(self.kymo_canvas)
+        section = self.add_section(layout, "Force, length traces", divider=False)
+        section.addWidget(self.force_canvas)
+        section.addWidget(self.time.new_row())
+        section = self.add_section(layout, "Kymographs")
+        section.addLayout(controls)
+        section.addWidget(self.kymo_canvas)
         kymo_row = QHBoxLayout()  # intensity cutoffs, then the d range on the right
         kymo_row.addLayout(self.contrast.row)
         kymo_row.addLayout(self.range.new_row(projection=False))
-        layout.addLayout(kymo_row)
-        layout.addWidget(self.time.new_row())
-        for title, c, top in (("Identified tracks", self.track_canvas, make_row(None)),
-                              ("Peak heights", self.height_canvas, self.height_smooth.row)):
-            self.add_section(layout, title)
-            layout.addLayout(self.section_controls(top))
-            layout.addWidget(c)
-            layout.addWidget(self.time.new_row())
-            layout.addLayout(self.range.new_row(projection=True))
+        section.addLayout(kymo_row)
+        section.addWidget(self.time.new_row())
+        for title, c, top, collapsed in (("Identified tracks", self.track_canvas, make_row(None), False),
+                                         ("Peak heights", self.height_canvas, self.height_smooth.row, True)):
+            section = self.add_section(layout, title, collapsed=collapsed)
+            section.addLayout(self.section_controls(top))
+            section.addWidget(c)
+            section.addWidget(self.time.new_row())
+            section.addLayout(self.range.new_row(projection=True))
         self.add_gauss_section(layout)
         self.add_background_section(layout)
 
     def add_gauss_section(self, layout):
         """Its range is the tracks' and heights'."""
-        self.add_section(layout, GAUSS_TITLE)
+        layout = self.add_section(layout, GAUSS_TITLE)
         top = self.gauss_smooth.row
         top.insertWidget(0, self.gauss_mode)
         top.insertWidget(0, QLabel("Show"))
@@ -198,7 +214,7 @@ class Viewer(QWidget):
 
     def add_background_section(self, layout):
         """Its range, at the top, is not linked to the others."""
-        self.add_section(layout, "Background intensity")
+        layout = self.add_section(layout, "Background intensity", collapsed=True)
         layout.addLayout(self.bg_range.new_row(projection=True))
         self.background_smooth.row.addWidget(QLabel("Grouping scale"))
         self.background_smooth.row.addWidget(self.scales.new_box())
@@ -454,6 +470,10 @@ class Viewer(QWidget):
         self.projections = list(zip(*(
             self.make_projections(axes, what, self.range, self.q_shown, lambda r: r.view.flats)
             for axes, what in ((right_t, "d"), (right_h, "height")))))
+        last = right_t[-1]  # the d labels again, right of the last projection
+        last.tick_params(axis="y", right=True, labelright=True, labelsize=7)
+        last.yaxis.set_label_position("right")
+        last.set_ylabel("d (nm)", fontsize=8)
         for pr in [] if per_frame else self.projections[0]:
             pr.ax.legend([pr.extra], ["noise × SNR threshold"], fontsize=6, loc="lower right", frameon=False)
 
@@ -465,8 +485,9 @@ class Viewer(QWidget):
             ax_h.set_ylim(heights.min() / 2.0, heights.max() * 2.0)
         ax_h.set_ylabel("peak height above baseline", fontsize=9)
         at = f"at grouping scale {self.grouping()}"
-        ax_t.set_title(f"{self.per_frame_name()} tracks (per frame)" if per_frame else f"tracked peaks {at}", fontsize=9)
-        ax_h.set_title((f"{self.per_frame_name()} peak heights (per frame)" if per_frame else f"peak heights {at}") + self.height_smooth.note,
+        method = f". Method used: {self.per_frame_name()}"
+        ax_t.set_title(f"Detected tracks (per frame){method}" if per_frame else f"tracked peaks {at}", fontsize=9)
+        ax_h.set_title((f"Peak heights (per frame){method}" if per_frame else f"peak heights {at}") + self.height_smooth.note,
                        fontsize=9)
         for ax in (ax_t, ax_h):
             style_time_axis(ax, self.t_max)

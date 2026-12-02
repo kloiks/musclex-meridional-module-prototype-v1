@@ -182,7 +182,9 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
     gaps = np.diff(mu)
     s_lo = 0.5 * dq
 
-    lo = [-np.inf, -np.inf]
+    # the line is fitted as its values at the window's ends, both >= 0 (the profile is already
+    # hull-subtracted: a negative line only lets a too-wide Gaussian stand on it)
+    lo = [0.0, 0.0]
     hi = [np.inf, np.inf]
     for i in range(n):
         lo += [0.0, mu_lo[i], s_lo]
@@ -206,29 +208,46 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
         x0 = np.array(x0)
     if fixed:
         x0[:2] = a0, b0
+    else:  # (a, b) -> the line at the window's ends
+        x0[:2] = x0[0] + x0[1] * qw[0], x0[0] + x0[1] * qw[-1]
     x0 = np.clip(x0, lo, hi)
 
     # Fitted in units of order 1 (q in profile steps from qc, y over its range) by MINPACK's
     # Levenberg-Marquardt, the bounds kept by a change of variables: A = p^2, mu and s =
     # lo + (hi - lo)(1 + sin p) / 2.  A fixed line is kept out of the parameters.
     ys = max(float(np.ptp(yw)), 1e-12)
-    scale = np.array([ys, ys / dq] + [ys, dq, dq] * n)  # parameter = scaled parameter * scale
+    # parameter = scaled parameter * scale; a free line's two are its end values (in units of ys)
+    scale = np.array([ys, ys if not fixed else ys / dq] + [ys, dq, dq] * n)
     u, yu, wu = qw / dq, yw / ys, w * ys
     first = 2 if fixed else 0  # the parameters fitted: all, or the Gaussians'
     to = Bounded(lo[first:] / scale[first:], hi[first:] / scale[first:])
     head = x0[:2] / scale[:2]  # the fixed line, scaled
+    # a free line: scaled (a, b) = ends_to_ab @ (value at u[0], value at u[-1])
+    u0, du = u[0], max(u[-1] - u[0], 1e-12)
+    ends_to_ab = np.array([[1.0 + u0 / du, -u0 / du], [-1.0 / du, 1.0 / du]])
 
     def full(p):
         x = to.x(p)
-        return np.concatenate([head, x]) if fixed else x
+        if fixed:
+            return np.concatenate([head, x])
+        return np.concatenate([ends_to_ab @ x[:2], x[2:]])
+
+    def jac(p):
+        j = jacobian(full(p), u, wu)
+        if fixed:
+            j = j[:, 2:]
+        else:
+            j = np.column_stack([j[:, :2] @ ends_to_ab, j[:, 2:]])
+        return j * to.dx(p)
 
     try:
         res = least_squares(lambda p: (model(full(p), u) - yu) * wu, to.p(x0[first:] / scale[first:]),
-                            jac=lambda p: jacobian(full(p), u, wu)[:, first:] * to.dx(p), method="lm",
-                            max_nfev=400)
+                            jac=jac, method="lm", max_nfev=400)
     except ValueError:
         return failed
-    x = full(res.x) * scale
+    x = full(res.x)
+    x[:2] *= (ys, ys / dq)  # scaled (a, b) -> (a, b)
+    x[2:] *= scale[2:]
     if fixed:
         x[:2] = a0, b0
     g = x[2:].reshape(-1, 3)
@@ -237,13 +256,13 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
 
 
 def end_line(q, y, cl, n_end=3):
-    """(a, b) of the straight line through the mean of the ``n_end`` outer points at each end of the
-    window (the fallback when the resting profile cannot be fitted)."""
+    """(a, b) of the straight line through the mean (clipped at 0) of the ``n_end`` outer points at
+    each end of the window (the fallback when the resting profile cannot be fitted)."""
     inside = np.flatnonzero((q >= cl.q_lo) & (q <= cl.q_hi) & np.isfinite(y))
     if len(inside) < 2:
         return 0.0, 0.0
     ends = [inside[:n_end], inside[-n_end:]]
-    (q1, y1), (q2, y2) = ((q[e].mean() - cl.qc, y[e].mean()) for e in ends)
+    (q1, y1), (q2, y2) = ((q[e].mean() - cl.qc, max(y[e].mean(), 0.0)) for e in ends)
     b = (y2 - y1) / (q2 - q1) if q2 > q1 else 0.0
     return float(y1 - b * q1), float(b)
 
