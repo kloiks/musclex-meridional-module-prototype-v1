@@ -12,7 +12,7 @@ TIME_COLOR = "#d93025"
 LABEL_PT = 7  # font size of the peak labels on the projections
 # Columns of every figure with a time panel (inches; the time panel and the projections share the rest
 # 3.2 : 1 : 1 ...), the same in all of them so their time axes, and the time sliders, line up.
-LEFT, GAP, PROJ_GAP, RIGHT = 1.0, 0.6, 0.12, 0.15
+LEFT, GAP, PROJ_GAP, RIGHT = 1.0, 0.6, 0.12, 0.7  # RIGHT: room for the d labels right of the tracks' projections
 TIME_WEIGHT = 3.2
 BOTTOM, TOP = 0.5, 0.5  # room for the time axis labels and the projections' two-line titles
 TIME_ROOM = 0.12        # the time axes reach this fraction of the duration beyond both ends (for labels)

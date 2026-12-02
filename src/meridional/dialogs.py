@@ -426,7 +426,7 @@ class CalibrationDialog(QDialog):
         self.recs = [self.read_job(job) for job in jobs]
         self.frame_box = QSpinBox(minimum=1, maximum=min(len(r["frames"]) for r in self.recs), value=1)
         self.frame_box.valueChanged.connect(lambda _: self.draw())
-        self.canvas = canvas(260 * len(self.recs))
+        self.canvas = canvas(220 * len(self.recs))
         self.toolbar = NavigationToolbar2QT(self.canvas, self)
         self.canvas.mpl_connect("button_press_event", self.click)
 
@@ -439,9 +439,14 @@ class CalibrationDialog(QDialog):
         layout.addWidget(QLabel(f"M3 = {d_m3:g} nm; strip width {width} px, auto search from rmin {rmin} px. "
                                 "Click a plot to place M3."))
         layout.addLayout(form)
-        for w in (self.toolbar, self.canvas, save_cancel(self)):
+        scroll = QScrollArea(widgetResizable=True)  # the plots scroll; the rows above stay in view
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        scroll.setWidget(self.canvas)
+        for w in (self.toolbar, scroll, save_cancel(self)):
             layout.addWidget(w)
-        self.resize(1000, 300 + 260 * len(self.recs))
+        screen = self.screen().availableGeometry()
+        self.resize(min(1000, int(0.9 * screen.width())),
+                    min(260 + 220 * len(self.recs), int(0.85 * screen.height())))
         self.draw()
 
     def read_job(self, job):
