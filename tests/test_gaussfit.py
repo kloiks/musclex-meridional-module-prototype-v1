@@ -130,6 +130,22 @@ class Fits(unittest.TestCase):
         self.assertEqual((fit.a, fit.b), line)
         self.check(fit, 0, 80.0, 0.002)
 
+    def test_fwhm_bounds(self):
+        """A weak peak on a low, wide hump: unbounded, its Gaussian takes the hump; with a maximum
+        FWHM it stays at most that wide; a minimum FWHM keeps a narrow peak at least that wide."""
+        q0, qc, line = 0.14, 0.14, (0.0, 0.0)
+        y = gaussian(20.0, 1 / q0, 0.0008) + 15.0 * np.exp(-0.5 * ((Q - q0) / 0.003) ** 2)
+        y = y + np.random.default_rng(7).normal(0.0, NOISE, Q.size)
+        args = (Q, y, SIGMA, (0,), [q0], q0 - 0.008, q0 + 0.008, qc)
+        free = fit_cluster(*args, line=line)
+        self.assertGreater(free.fwhm[0], 0.004)
+        for f_max in (0.004, 0.002):
+            bounded = fit_cluster(*args, line=line, fwhm=(0.0, f_max))
+            self.assertTrue(bounded.ok)
+            self.assertLessEqual(bounded.fwhm[0], f_max * (1 + 1e-9))
+        narrow = fit_cluster(*args, line=line, fwhm=(0.0015, 0.004))
+        self.assertGreaterEqual(narrow.fwhm[0], 0.0015 * (1 - 1e-9))
+
     def test_too_few_points(self):
         q = Q[:6]  # a line and one Gaussian: 5 parameters, 8 points needed
         fit = fit_cluster(q, np.ones(6), np.ones(6), (0,), [q[3]], q[0], q[-1], q[3])

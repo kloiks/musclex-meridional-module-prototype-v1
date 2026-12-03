@@ -9,7 +9,9 @@ shared line:
 over the cluster's d range padded by ``gauss_pad_pct`` % of d each side.  The clusters, their
 windows and their lines (a, b) are set once: the line is fitted, with the Gaussians, to the
 average of the resting frames, then kept while each frame's Gaussians are fitted.  The residuals
-are weighted by the profile's local noise.  Positions are q (nm^-1), so the FWHM is in nm^-1 and the
+are weighted by the profile's local noise.  Each FWHM is kept within ``fwhm`` = (lo, hi) nm^-1 (0: no
+bound; never below half a profile step, never above the window's span), so that a peak cannot
+spread into the background under it.  Positions are q (nm^-1), so the FWHM is in nm^-1 and the
 area (A s sqrt(2 pi)) in I nm^-1.
 """
 import warnings
@@ -156,10 +158,22 @@ def plan_clusters(tracks, median_q, group_pct, pad_pct, dq):
     return out
 
 
-def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=None):
+def sigma_bounds(fwhm, dq, span):
+    """(lo, hi) of a Gaussian's sigma: ``fwhm`` = (lo, hi) of its FWHM, 0 or None for no bound;
+    at least half a profile step ``dq``, at most the window's ``span`` (and above lo)."""
+    f_lo, f_hi = fwhm or (0.0, 0.0)
+    lo = max(0.5 * dq, (f_lo or 0.0) / FWHM)
+    hi = max(span, dq)
+    if f_hi and f_hi > 0:
+        hi = min(hi, f_hi / FWHM)
+    return lo, max(hi, 1.5 * lo)
+
+
+def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=None, fwhm=None):
     """ClusterFit of the peaks at ``centres`` (ascending q) in the profile y(q) over the window
     [q_lo, q_hi].  ``line``: (a, b) of a fixed background line a + b (q - qc), or None to fit it too.
-    ``init``: the params [a, b, (A, mu - qc, s) ...] of a previous fit (warm start), or None."""
+    ``init``: the params [a, b, (A, mu - qc, s) ...] of a previous fit (warm start), or None.
+    ``fwhm``: (lo, hi) bounds of each FWHM in q (0 or None: unbounded; see sigma_bounds)."""
     centres = np.asarray(centres, dtype=float)
     inside = (q >= q_lo) & (q <= q_hi) & np.isfinite(y)
     n = len(centres)
@@ -180,7 +194,7 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
     mu_lo = np.clip(edges[:-1], qw[0], qw[-1])
     mu_hi = np.maximum(np.clip(edges[1:], qw[0], qw[-1]), mu_lo + 1e-9 * max(span, 1e-12))
     gaps = np.diff(mu)
-    s_lo = 0.5 * dq
+    s_lo, s_hi = sigma_bounds(fwhm, dq, span)
 
     # the line is fitted as its values at the window's ends, both >= 0 (the profile is already
     # hull-subtracted: a negative line only lets a too-wide Gaussian stand on it)
@@ -188,7 +202,7 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
     hi = [np.inf, np.inf]
     for i in range(n):
         lo += [0.0, mu_lo[i], s_lo]
-        hi += [np.inf, mu_hi[i], max(span, 2 * s_lo)]
+        hi += [np.inf, mu_hi[i], s_hi]
     lo, hi = np.array(lo), np.array(hi)
 
     if init is not None and len(init) == len(lo):
@@ -275,22 +289,23 @@ def end_line(q, y, cl, n_end=3):
     return float(y1 - b * q1), float(b)
 
 
-def rest_lines(q, flat, sigma, plan, rest_q):
+def rest_lines(q, flat, sigma, plan, rest_q, fwhm=None):
     """[(a, b, fitted)] per Cluster of ``plan``: its line fitted, with its peaks' Gaussians, to the
     resting profile; ``rest_q``: {track: q at rest}.  fitted = False: the fit failed, the line is
     through the window's ends."""
     out = []
     for cl in plan:
         order = sorted(cl.tracks, key=lambda t: rest_q[t])
-        fit = fit_cluster(q, flat, sigma, order, [rest_q[t] for t in order], cl.q_lo, cl.q_hi, cl.qc)
+        fit = fit_cluster(q, flat, sigma, order, [rest_q[t] for t in order], cl.q_lo, cl.q_hi, cl.qc,
+                          fwhm=fwhm)
         out.append((fit.a, fit.b, True) if fit.ok else (*end_line(q, flat, cl), False))
     return out
 
 
-def fit_frame(q, flat, sigma, peaks, plan, lines, prev=None):
+def fit_frame(q, flat, sigma, peaks, plan, lines, prev=None, fwhm=None):
     """[ClusterFit] of one profile: per Cluster of ``plan``, the Gaussians of its tracks found here
     (``peaks``: {track: q}) on its fixed line (``lines``: [(a, b, ...)]).  ``prev``: {tracks: params}
-    of the previous frame (warm starts).  Returns ([ClusterFit], {tracks: params} for the next frame)."""
+    of the previous frame (warm starts); ``fwhm``: (lo, hi) bounds of the FWHM.  Returns ([ClusterFit], {tracks: params} for the next frame)."""
     prev = prev or {}
     out, nxt = [], {}
     for cl, (a, b, *_) in zip(plan, lines):
@@ -302,9 +317,9 @@ def fit_frame(q, flat, sigma, peaks, plan, lines, prev=None):
         if init is not None:  # centres from this frame
             init = init.copy()
             init[3::3] = np.asarray(centres) - cl.qc
-        fit = fit_cluster(q, flat, sigma, key, centres, cl.q_lo, cl.q_hi, cl.qc, init, (a, b))
+        fit = fit_cluster(q, flat, sigma, key, centres, cl.q_lo, cl.q_hi, cl.qc, init, (a, b), fwhm)
         if not fit.ok and init is not None:  # the warm start went astray: start afresh
-            fit = fit_cluster(q, flat, sigma, key, centres, cl.q_lo, cl.q_hi, cl.qc, line=(a, b))
+            fit = fit_cluster(q, flat, sigma, key, centres, cl.q_lo, cl.q_hi, cl.qc, line=(a, b), fwhm=fwhm)
         out.append(fit)
         if fit.ok:
             x = fit.params()

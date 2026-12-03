@@ -63,9 +63,12 @@ PARAM_GROUPS = [
                    ("min_frames", "Min frames of a labelled track", None)]),
     ("Gaussian peak fitting", [("gauss_group_pct", "Fit together within (% of d)", None),
                                ("gauss_pad_pct", "Window padding (% of d)", None),
-                               ("gauss_rest_frames", "Resting frames (fixed background)", None)]),
+                               ("gauss_rest_frames", "Resting frames (fixed background)", None),
+                               ("gauss_fwhm_min", "Min FWHM (nm⁻¹, 0: none)", None),
+                               ("gauss_fwhm_max", "Max FWHM (nm⁻¹, 0: none)", None)]),
 ]
 MINIMUMS = {"base": 2}  # the other numbers start at 0
+DECIMALS = {"gauss_fwhm_min": (5, 0.0005), "gauss_fwhm_max": (5, 0.0005)}  # (decimals, step); default (3, 0.1)
 
 
 def note(text):
@@ -339,7 +342,8 @@ class ParametersDialog(QDialog):
         elif isinstance(DEFAULTS[key], int):
             w = QSpinBox(minimum=MINIMUMS.get(key, 0), maximum=100000)
         else:
-            w = QDoubleSpinBox(minimum=0.0, maximum=1e6, decimals=3, singleStep=0.1)
+            decimals, step = DECIMALS.get(key, (3, 0.1))
+            w = QDoubleSpinBox(minimum=0.0, maximum=1e6, decimals=decimals, singleStep=step)
         return w
 
     def set_values(self, values):
