@@ -231,8 +231,8 @@ FIT_COLOR = "#222222"
 
 
 class GaussProjection(Projection):
-    """The profile at the slider time minus the resting hull, with the Gaussian fits: each cluster's
-    flat background, fixed from the resting frames (dashed), the sum of its Gaussians (dark), each Gaussian (faint) and, for the
+    """The profile at the slider time minus the background curve (resting or its own), with the Gaussian
+    fits: each cluster's flat background (dashed; fixed from the resting frames, at 0 or per frame), the sum of its Gaussians (dark), each Gaussian (faint) and, for the
     shown peaks, the quantity measured: the height (horizontal line), the FWHM (vertical line at half
     height) or the area (filled)."""
 

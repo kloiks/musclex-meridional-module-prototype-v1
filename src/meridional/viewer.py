@@ -547,12 +547,13 @@ class Viewer(QWidget):
                 values.append(v[np.isfinite(v)])
         values = np.concatenate([np.empty(0)] + values)
         inside = [(r.q >= self.q_shown[0]) & (r.q <= self.q_shown[1]) for r in self.recs]
-        self.gauss_projections = [GaussProjection(ax, r, (r.view.profiles - r.gauss.rest.hull[:, None])[band],
+        self.gauss_projections = [GaussProjection(ax, r, (r.view.profiles - r.gauss_hull())[band],
                                                   self.range.log, self.range.xlim)
                                   for r, ax, band in zip(self.recs, right, inside)]
-        pr = self.gauss_projections[0]
-        pr.ax.legend([pr.extra], ["fixed flat background\n(resting frames)"], fontsize=6, loc="lower right",
-                     frameon=False)
+        pr, st = self.gauss_projections[0], self.recs[0].gauss_settings()
+        line = ("flat background at 0" if st.bg_zero else "flat background\n(fitted per frame)" if st.line_per_frame
+                else "fixed flat background\n(resting frames)")
+        pr.ax.legend([pr.extra], [line], fontsize=6, loc="lower right", frameon=False)
         if log:
             ax_g.set_yscale("log")
         if self.gauss_ylim is not None:
@@ -563,10 +564,10 @@ class Viewer(QWidget):
         for edit, v in zip((self.gauss_ylo, self.gauss_yhi), ax_g.get_ylim()):  # show the range in use
             edit.setText(f"{v:.4g}")
         ax_g.set_ylabel(label, fontsize=9)
-        rest = self.recs[0].gauss_settings()[2]
-        notes = "; ".join(f"{r.label}: {r.gauss.rest.note}" for r in self.recs if r.gauss.rest.note)
+        uses_rest = not st.hull_per_frame or not (st.line_per_frame or st.bg_zero)
+        notes = "; ".join(f"{r.label}: {r.gauss.rest.note}" for r in self.recs if uses_rest and r.gauss.rest.note)
         ax_g.set_title(f"Gaussian fits at grouping scale {self.grouping()}: {mode.lower()}{self.gauss_smooth.note}\n"
-                       f"background fixed from the average of resting frames {rest}" + (f" ({notes})" if notes else ""),
+                       f"{st.describe(st.rest_frames)}" + (f" ({notes})" if notes else ""),
                        fontsize=9)
         style_time_axis(ax_g, self.t_max)
         if not any(self.shown):

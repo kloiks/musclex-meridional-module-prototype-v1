@@ -54,5 +54,7 @@
   "gauss_fwhm_min": 0.0,
   "gauss_fwhm_max": 0.004,
   "gauss_bg_max": 2.0,
-  "gauss_bg_zero": false
+  "gauss_bg_zero": false,
+  "gauss_bg_hull": "per frame",
+  "gauss_bg_line": "resting"
 }

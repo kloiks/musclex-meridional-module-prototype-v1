@@ -1,4 +1,4 @@
-"""Gaussian fits of the tracked peaks, on a flat background fixed for the whole sequence.
+"""Gaussian fits of the tracked peaks, on a flat background fixed for the whole sequence or fitted per frame.
 
 Tracks whose median d lie within ``gauss_group_pct`` % of a neighbour's (chained: A-B-C is one
 cluster even if A and C are further apart) are fitted together, as a sum of Gaussians on one
@@ -10,8 +10,9 @@ The line fitted is flat (b = 0: parallel to the projection axis), with 0 <= a <=
 median of the profile in the window (``bg_max`` 0: no upper bound), or fixed at a = 0.
 
 over the cluster's d range padded by ``gauss_pad_pct`` % of d each side.  The clusters, their
-windows and their lines (a, b) are set once: the line is fitted, with the Gaussians, to the
-average of the resting frames, then kept while each frame's Gaussians are fitted.  The residuals
+windows are set once.  The lines (a, b) are either set once too (fitted, with the Gaussians, to the
+average of the resting frames, then kept while each frame's Gaussians are fitted) or fitted with
+the Gaussians in every frame (a line None in fit_frame).  The residuals
 are weighted by the profile's local noise.  Each FWHM is kept within ``fwhm`` = (lo, hi) nm^-1 (0: no
 bound; never below half a profile step, never above the window's span), so that a peak cannot
 spread into the background under it.  Positions are q (nm^-1), so the FWHM is in nm^-1 and the
@@ -303,13 +304,15 @@ def rest_lines(q, flat, sigma, plan, rest_q, fwhm=None, bg_max=None, zero=False)
     return out
 
 
-def fit_frame(q, flat, sigma, peaks, plan, lines, prev=None, fwhm=None):
+def fit_frame(q, flat, sigma, peaks, plan, lines, prev=None, fwhm=None, bg_max=None):
     """[ClusterFit] of one profile: per Cluster of ``plan``, the Gaussians of its tracks found here
-    (``peaks``: {track: q}) on its fixed line (``lines``: [(a, b, ...)]).  ``prev``: {tracks: params}
+    (``peaks``: {track: q}) on its line (``lines``: [(a, b, ...)] fixed, or None: a flat line fitted
+    with them here, 0 <= a <= ``bg_max`` x the window's median).  ``prev``: {tracks: params}
     of the previous frame (warm starts); ``fwhm``: (lo, hi) bounds of the FWHM.  Returns ([ClusterFit], {tracks: params} for the next frame)."""
     prev = prev or {}
     out, nxt = [], {}
-    for cl, (a, b, *_) in zip(plan, lines):
+    for cl, given in zip(plan, lines):
+        line = None if given is None else tuple(given[:2])
         here = sorted((t for t in cl.tracks if t in peaks), key=lambda t: peaks[t])
         if not here:
             continue
@@ -318,9 +321,10 @@ def fit_frame(q, flat, sigma, peaks, plan, lines, prev=None, fwhm=None):
         if init is not None:  # centres from this frame
             init = init.copy()
             init[3::3] = np.asarray(centres) - cl.qc
-        fit = fit_cluster(q, flat, sigma, key, centres, cl.q_lo, cl.q_hi, cl.qc, init, (a, b), fwhm)
+        fit = fit_cluster(q, flat, sigma, key, centres, cl.q_lo, cl.q_hi, cl.qc, init, line, fwhm, bg_max)
         if not fit.ok and init is not None:  # the warm start went astray: start afresh
-            fit = fit_cluster(q, flat, sigma, key, centres, cl.q_lo, cl.q_hi, cl.qc, line=(a, b), fwhm=fwhm)
+            fit = fit_cluster(q, flat, sigma, key, centres, cl.q_lo, cl.q_hi, cl.qc, line=line, fwhm=fwhm,
+                              bg_max=bg_max)
         out.append(fit)
         if fit.ok:
             x = fit.params()

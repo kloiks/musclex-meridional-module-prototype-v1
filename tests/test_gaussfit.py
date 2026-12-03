@@ -100,6 +100,23 @@ class Fits(unittest.TestCase):
         self.assertAlmostEqual(free.area.sum() / truth, 1.0, delta=0.1)
         self.assertGreater(fixed.area.sum(), 1.15 * truth)
 
+    def test_line_per_frame(self):
+        """lines None (gauss_bg_line = per frame): fit_frame fits each cluster's flat line with its
+        Gaussians, so the raised background goes into the line, warm-started too; bg_max caps it."""
+        plan, lines, qs = setup()
+        raised = profile(TRUTH, seed=4, offset=15.0)
+        truth = sum(h * w / FWHM * ROOT_2PI for h, _, w in TRUTH[:2])
+        fits, warm = fit_frame(Q, raised, SIGMA, qs, plan, [None] * len(plan))
+        self.assertTrue(all(f.ok and f.b == 0.0 for f in fits))
+        self.assertGreater(fits[0].a, lines[0][0] + 5.0)  # above the resting line
+        self.assertAlmostEqual(fits[0].area.sum() / truth, 1.0, delta=0.1)
+        fits2, _ = fit_frame(Q, profile(TRUTH, seed=5, offset=15.0), SIGMA, qs, plan, [None] * len(plan), warm)
+        self.assertAlmostEqual(fits2[0].area.sum() / truth, 1.0, delta=0.1)
+        capped, _ = fit_frame(Q, raised, SIGMA, qs, plan, [None] * len(plan), bg_max=1e-6)
+        cl = plan[0]
+        inside = (Q >= cl.q_lo) & (Q <= cl.q_hi)
+        self.assertLessEqual(capped[0].a, 1e-6 * np.median(raised[inside]) + 1e-12)
+
     def test_empty_peak_does_not_stall_the_others(self):
         """A tracked peak with nothing above the line (passive 0039, M6H-45.5 beside M6 and X17):
         its zero start height used to send its centre and width off to |p| ~ 1e19 and stop the fit

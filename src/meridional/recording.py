@@ -55,6 +55,30 @@ class RestBackground(NamedTuple):
     note: str            # "" or why other frames were used
 
 
+class GaussSettings(NamedTuple):
+    """The Gaussian peak fitting parameters (also the cache key of the fits, with the grouping)."""
+    group_pct: float
+    pad_pct: float
+    rest_frames: str
+    fwhm_min: float
+    fwhm_max: float
+    bg_max: float
+    bg_zero: bool
+    hull_per_frame: bool  # the background curve (hull or fit) of each frame, else of the resting average
+    line_per_frame: bool  # each cluster's flat line fitted in each frame, else fixed from the resting average
+
+    @property
+    def fwhm(self):
+        return self.fwhm_min, self.fwhm_max
+
+    def describe(self, rest):
+        """The background, in words, for titles and the CSV header; ``rest``: the resting frames."""
+        hull = "per frame" if self.hull_per_frame else f"from resting frames {rest}"
+        line = ("fixed at 0" if self.bg_zero else "per frame" if self.line_per_frame
+                else f"from resting frames {rest}")
+        return f"background curve {hull}, flat line {line}"
+
+
 class GaussFits(NamedTuple):
     """The Gaussian fits of every tracked peak at one grouping (gaussfit)."""
     area: np.ndarray     # track x kept frame; NaN: not tracked there, or the fit failed
@@ -63,7 +87,7 @@ class GaussFits(NamedTuple):
     centre: np.ndarray   # q
     clusters: list       # per kept frame: [ClusterFit]
     plan: list           # [gaussfit.Cluster], fixed for the sequence
-    lines: list          # per Cluster: (a, b, fitted to the resting profile)
+    lines: list          # per Cluster: (a, b, fitted to the resting profile), or None: fitted per frame
     rest: RestBackground
 
 
@@ -109,7 +133,7 @@ class Recording:
         self.t_end = self.n_source * self.dt
         self.shared = shared_background(self.base, self.pos, self.params)  # None: one per column
         self._column = {int(f): i for i, f in enumerate(self.frames)}
-        self._gauss = {}  # (grouping, group_pct, pad_pct, rest frames) -> GaussFits
+        self._gauss = {}  # (grouping, *GaussSettings) -> GaussFits
         self._rest = {}   # rest frames -> RestBackground
 
     # ---------------------------------------------------------------- normalisation
@@ -149,9 +173,10 @@ class Recording:
     @staticmethod
     def gauss_settings():
         p = load_params()
-        return (float(p["gauss_group_pct"]), float(p["gauss_pad_pct"]), str(p["gauss_rest_frames"]),
-                float(p["gauss_fwhm_min"]), float(p["gauss_fwhm_max"]), float(p["gauss_bg_max"]),
-                bool(p["gauss_bg_zero"]))
+        return GaussSettings(float(p["gauss_group_pct"]), float(p["gauss_pad_pct"]), str(p["gauss_rest_frames"]),
+                             float(p["gauss_fwhm_min"]), float(p["gauss_fwhm_max"]), float(p["gauss_bg_max"]),
+                             bool(p["gauss_bg_zero"]), p["gauss_bg_hull"] == "per frame",
+                             p["gauss_bg_line"] == "per frame")
 
     def has_gauss(self):
         """Whether the Gaussian fits at the current grouping and settings are computed already."""
@@ -176,36 +201,51 @@ class Recording:
             self._rest[rest_text] = RestBackground(hull, flat, sigma, cols, note)
         return self._rest[rest_text]
 
+    def gauss_hull(self, col=None):
+        """The background curve subtracted before the Gaussian fits, at the current grouping: the
+        resting hull, or each frame's own (gauss_bg_hull); of the frame ``col``, or as columns
+        (broadcastable against view.profiles) for None."""
+        settings = self.gauss_settings()
+        if settings.hull_per_frame:
+            return self.view.backgrounds[:, col] if col is not None else self.view.backgrounds
+        hull = self.rest_background(settings.rest_frames).hull
+        return hull if col is not None else hull[:, None]
+
     def gauss_column(self, col):
-        """(flat, sigma) of a frame at the current grouping minus the fixed resting hull, as fitted."""
-        return profile_noise(self.view.grouped[:, col], self.params,
-                             self.rest_background(self.gauss_settings()[2]).hull)
+        """(flat, sigma) of a frame at the current grouping minus the background curve, as fitted."""
+        return profile_noise(self.view.grouped[:, col], self.params, self.gauss_hull(col))
 
     @property
     def gauss(self):
         """GaussFits at the current grouping: every peak tracked (at scale k) in each kept frame,
-        fitted on the profile minus the resting hull, on its cluster's line fixed from the resting
-        average; computed once, then written to <tracking folder>/gaussian_fits_s<s>.csv."""
-        group_pct, pad_pct, rest_text, *fwhm, bg_max, bg_zero = settings = self.gauss_settings()
-        key = (self.s, *settings)
+        fitted on the profile minus the background curve (the resting hull or the frame's own), on
+        its cluster's line (fixed from the resting average, at 0, or fitted per frame); computed
+        once, then written to <tracking folder>/gaussian_fits_s<s>.csv."""
+        st = self.gauss_settings()
+        key = (self.s, *st)
         if key not in self._gauss:
             r = self.r[self.k] * self.inv  # q
-            rest = self.rest_background(rest_text)
+            rest = self.rest_background(st.rest_frames)
             tracks = np.flatnonzero(np.isfinite(r).any(axis=1))
             dq = float(np.median(np.diff(self.q)))
-            plan = gaussfit.plan_clusters(tracks, np.nanmedian(r[tracks], axis=1), group_pct, pad_pct, dq)
-            rest_q = {}
-            for a in tracks:
-                at_rest = r[a, rest.cols]
-                rest_q[a] = float(np.nanmedian(at_rest if np.isfinite(at_rest).any() else r[a]))
-            lines = gaussfit.rest_lines(self.q, rest.flat, rest.sigma, plan, rest_q, fwhm, bg_max, bg_zero)
+            plan = gaussfit.plan_clusters(tracks, np.nanmedian(r[tracks], axis=1), st.group_pct, st.pad_pct, dq)
+            if st.line_per_frame and not st.bg_zero:
+                lines = [None] * len(plan)
+            else:
+                rest_q = {}
+                for a in tracks:
+                    at_rest = r[a, rest.cols]
+                    rest_q[a] = float(np.nanmedian(at_rest if np.isfinite(at_rest).any() else r[a]))
+                lines = gaussfit.rest_lines(self.q, rest.flat, rest.sigma, plan, rest_q, st.fwhm, st.bg_max,
+                                            st.bg_zero)
 
             arrays = {name: np.full(r.shape, np.nan) for name in ("area", "fwhm", "height", "centre")}
             per_frame, prev = [], {}
             for col in range(len(self.frames)):
-                flat, sigma = profile_noise(self.view.grouped[:, col], self.params, rest.hull)
+                flat, sigma = profile_noise(self.view.grouped[:, col], self.params,
+                                            self.view.backgrounds[:, col] if st.hull_per_frame else rest.hull)
                 peaks = {int(a): float(r[a, col]) for a in np.flatnonzero(np.isfinite(r[:, col]))}
-                fits, prev = gaussfit.fit_frame(self.q, flat, sigma, peaks, plan, lines, prev, fwhm)
+                fits, prev = gaussfit.fit_frame(self.q, flat, sigma, peaks, plan, lines, prev, st.fwhm, st.bg_max)
                 for fit in fits:
                     for i, a in enumerate(fit.tracks):
                         if fit.ok:
@@ -225,18 +265,19 @@ class Recording:
         if not self.track_dir:
             return
         path = os.path.join(self.track_dir, f"gaussian_fits_s{self.s}.csv")
-        f_lo, f_hi, bg_max, bg_zero = self.gauss_settings()[3:]
+        st = self.gauss_settings()
         try:
             with open(path, "w", newline="") as f:
                 rest = format_frames(self.frames[fits.rest.cols])
-                line = "fixed at 0" if bg_zero else f"at most {bg_max:g} x the window's median (0: no bound)"
+                line = ("fixed at 0" if st.bg_zero
+                        else f"at most {st.bg_max:g} x the window's median (0: no bound)")
+                fitted = ("bg_line_fitted = 0: the fit failed" if fits.lines[0:1] == [None] else
+                          "bg_line_fitted = 0: the resting fit failed, the line is at the window's ends' mean")
                 f.write(f"# Gaussian fits on a flat background {line}, grouping {self.s}, tracker scale "
-                        f"{int(self.scales[self.k])}; FWHM bounds {f_lo:g}-{f_hi:g} nm^-1 (0: none); intensities "
-                        f"{'normalised' if self.norm_note else 'as measured'}"
+                        f"{int(self.scales[self.k])}; FWHM bounds {st.fwhm_min:g}-{st.fwhm_max:g} nm^-1 (0: none); "
+                        f"intensities {'normalised' if self.norm_note else 'as measured'}"
                         f"{self.norm_note}; q, fwhm in nm^-1, area in I nm^-1\n"
-                        f"# background fixed for all frames (hull and each cluster's line) from the average of "
-                        f"frames {rest}{'; ' + fits.rest.note if fits.rest.note else ''}; bg_line_fitted = 0: "
-                        f"the resting fit failed, the line is at the window's ends' mean\n")
+                        f"# {st.describe(rest)}{'; ' + fits.rest.note if fits.rest.note else ''}; {fitted}\n")
                 w = csv.writer(f)
                 w.writerow(["frame", "time_s", "track", "name", "cluster", "d_nm", "q", "height", "fwhm_q", "area",
                             "bg_intercept", "bg_slope", "bg_q_centre", "bg_line_fitted", "window_q_lo", "window_q_hi",
@@ -249,7 +290,8 @@ class Recording:
                             w.writerow([int(self.frames[col]), f"{self.times[col]:.6g}", a, self.name_of(a), j,
                                         f"{1.0 / fit.mu[i]:.6g}", f"{fit.mu[i]:.6g}", f"{fit.amp[i]:.6g}",
                                         f"{fit.fwhm[i]:.6g}", f"{fit.area[i]:.6g}", f"{fit.a:.6g}", f"{fit.b:.6g}",
-                                        f"{fit.qc:.6g}", int(fits.lines[j][2]), f"{fit.q_lo:.6g}", f"{fit.q_hi:.6g}",
+                                        f"{fit.qc:.6g}",
+                                        int(fit.ok if fits.lines[j] is None else fits.lines[j][2]), f"{fit.q_lo:.6g}", f"{fit.q_hi:.6g}",
                                         int(fit.ok)])
         except OSError:
             pass

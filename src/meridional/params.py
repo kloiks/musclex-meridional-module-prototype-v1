@@ -16,7 +16,8 @@ DEFAULTS = dict(multiscale.DEFAULTS, **unet.DEFAULTS, **maxflow.DEFAULTS,
                 width=20, grouping=4, m3_rmin=250, d_m3=D_M3_NM, pos_lo=0, pos_hi=1200, stretch=1.4,
                 norm_i0=False, norm_between="none", norm_frames="2-20",  # Normalization dialog
                 gauss_group_pct=4.0, gauss_pad_pct=3.0, gauss_rest_frames="2-20",
-                gauss_fwhm_min=0.0, gauss_fwhm_max=0.004, gauss_bg_max=2.0, gauss_bg_zero=False)  # Gaussian peak fitting (viewer)
+                gauss_fwhm_min=0.0, gauss_fwhm_max=0.004, gauss_bg_max=2.0, gauss_bg_zero=False,
+                gauss_bg_hull="resting", gauss_bg_line="resting")  # Gaussian peak fitting (viewer)
 
 
 def load_params():

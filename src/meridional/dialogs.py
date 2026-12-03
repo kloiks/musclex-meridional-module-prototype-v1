@@ -20,6 +20,7 @@ from .kymograph import cached_kymograph, find_frames
 from .normalization import BETWEEN, find_beamlog, plan
 from .params import DEFAULTS, PEAKS_CSV, load_params, save_params
 
+BG_FROM = ("resting", "per frame")  # Gaussian fits: background fixed from the resting frames or fitted to each
 # (group, [(key, label, choices or None)]); the widget type follows the default's type
 PARAM_GROUPS = [
     ("Kymograph", [("width", "Meridional strip width (px)", None),
@@ -63,7 +64,9 @@ PARAM_GROUPS = [
                    ("min_frames", "Min frames of a labelled track", None)]),
     ("Gaussian peak fitting", [("gauss_group_pct", "Fit together within (% of d)", None),
                                ("gauss_pad_pct", "Window padding (% of d)", None),
-                               ("gauss_rest_frames", "Resting frames (fixed background)", None),
+                               ("gauss_rest_frames", "Resting frames (for a fixed background)", None),
+                               ("gauss_bg_hull", "Background curve (hull/fit) from", BG_FROM),
+                               ("gauss_bg_line", "Flat background line from", BG_FROM),
                                ("gauss_fwhm_min", "Min FWHM (nm⁻¹, 0: none)", None),
                                ("gauss_fwhm_max", "Max FWHM (nm⁻¹, 0: none)", None),
                                ("gauss_bg_max", "Max flat background (× window median, 0: none)", None),
