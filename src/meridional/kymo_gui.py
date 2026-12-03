@@ -3,8 +3,7 @@
 (multiscale or U-Net) for one to four qf folders.
 
 Each row: a quadrant-folded (qf_results) folder, an optional .ddf force file and
-an output folder (default <qf folder>/kymo); empty rows are skipped.  "Clear second
-folder" empties row 2 and drops its recording from the viewer.  "Process" runs, per row, with the
+an output folder (default <qf folder>/kymo); empty rows are skipped.  "Process" runs, per row, with the
 detector chosen in "Process patterns using" (U-Net by default):
     1. M3 calibration on the first frame  -> calibration.json, calibration_projection.png
     2. kymograph.make_kymograph           -> meridian_w<W>_g1.npy/.json/_log.png (one column per frame)
@@ -182,8 +181,6 @@ class KymoWindow(QWidget):
         self.rows[1].qf.setPlaceholderText("optional")
         self.add_button = button("", self.add_row)
         self.remove_button = button("", self.remove_row)
-        self.clear_button = button("Clear second folder", self.clear_second_row,
-                                   "Empty the second row and remove its kymograph from the viewer")
         self.detector_box = QComboBox()
         for i, (name, module, tip) in enumerate(DETECTORS):
             self.detector_box.addItem(name, module)
@@ -217,8 +214,7 @@ class KymoWindow(QWidget):
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.addLayout(paths)
-        layout.addLayout(lay_out(QHBoxLayout(), self.add_button, self.remove_button,
-                                 self.clear_button))
+        layout.addLayout(lay_out(QHBoxLayout(), self.add_button, self.remove_button))
         layout.addLayout(lay_out(QHBoxLayout(), QLabel("Process patterns using"), self.detector_box,
                                  self.process_button))
         lay_out(layout, self.log, self.viewer)
@@ -253,15 +249,6 @@ class KymoWindow(QWidget):
         self.add_button.setVisible(n < MAX_ROWS)
         self.remove_button.setText(f"− Remove {ORDINALS[n - 1]} folder")
         self.remove_button.setVisible(n > 2)
-
-    def clear_second_row(self):
-        row = self.rows[1]
-        for edit in (row.qf, row.ddf, row.out):
-            edit.clear()
-        if row in self.loaded:
-            i = self.loaded.index(row)
-            del self.loaded[i]
-            self.attempt("Viewer", lambda: self.viewer.remove(i))
 
     def attempt(self, what, action):
         """Run ``action``; a failure goes to the log."""
@@ -314,7 +301,7 @@ class KymoWindow(QWidget):
         self.attempt("Viewer", lambda: self.viewer.load([result for _, result in self.results]))
 
     def set_running(self, running):
-        for b in (self.detector_box, self.process_button, self.clear_button, self.add_button,
+        for b in (self.detector_box, self.process_button, self.add_button,
                   self.remove_button):
             b.setEnabled(not running)
 

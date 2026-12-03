@@ -426,7 +426,7 @@ class CalibrationDialog(QDialog):
         self.recs = [self.read_job(job) for job in jobs]
         self.frame_box = QSpinBox(minimum=1, maximum=min(len(r["frames"]) for r in self.recs), value=1)
         self.frame_box.valueChanged.connect(lambda _: self.draw())
-        self.canvas = canvas(220 * len(self.recs))
+        self.canvas = canvas(180 * len(self.recs))
         self.toolbar = NavigationToolbar2QT(self.canvas, self)
         self.canvas.mpl_connect("button_press_event", self.click)
 
@@ -446,7 +446,7 @@ class CalibrationDialog(QDialog):
             layout.addWidget(w)
         screen = self.screen().availableGeometry()
         self.resize(min(1000, int(0.9 * screen.width())),
-                    min(260 + 220 * len(self.recs), int(0.85 * screen.height())))
+                    min(240 + 180 * len(self.recs), int(0.65 * screen.height())))
         self.draw()
 
     def read_job(self, job):
