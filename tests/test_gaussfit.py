@@ -99,6 +99,37 @@ class Fits(unittest.TestCase):
         self.assertAlmostEqual(free.area.sum() / truth, 1.0, delta=0.1)
         self.assertGreater(fixed.area.sum(), 1.15 * truth)
 
+    def test_empty_peak_does_not_stall_the_others(self):
+        """A tracked peak with nothing above the line (passive 0039, M6H-45.5 beside M6 and X17):
+        its zero start height used to send its centre and width off to |p| ~ 1e19 and stop the fit
+        after a few steps, M6 and X17 left well under the data.  Fresh and warm-started."""
+        peaks = [(100.0, 7.19, 0.0008), (50.0, 7.134, 0.0006)]
+        q0 = 0.1406
+        line = (5.0, 20.0)
+        y = line[0] + line[1] * (Q - q0) + sum(gaussian(*p) for p in peaks)
+        y = y + np.random.default_rng(5).normal(0.0, NOISE, Q.size)
+        y[np.abs(Q - 1 / 7.57) < 0.0015] -= 3.0  # a dip under the line at the empty peak
+        centres = [1 / 7.57, 1 / 7.19, 1 / 7.134]
+        args = (Q, y, SIGMA, (0, 1, 2), centres, 0.1283, 0.1556, q0)
+        fresh = fit_cluster(*args, line=line)
+        warm = fresh.params()
+        warm[3::3] -= q0
+        warm[2] = 0.0  # the empty peak at zero height, as a previous frame would leave it
+        for fit in (fresh, fit_cluster(*args, init=warm, line=line)):
+            self.assertTrue(fit.ok)
+            self.check(fit, 1, 100.0, 0.0008)
+            self.check(fit, 2, 50.0, 0.0006, tol=0.15)
+            self.assertLess(fit.amp[0], 3 * NOISE)
+
+    def test_fixed_line_keeps_negative_slope(self):
+        """A fixed line sloping down is fitted on as given (it was clipped flat by the >= 0 bounds)."""
+        q0, qc, line = 0.15, 0.144, (40.0, -2000.0)  # the peak off the line's centre: 12 lower there
+        y = line[0] + line[1] * (Q - qc) + gaussian(80.0, 1 / q0, 0.002)
+        y = y + np.random.default_rng(6).normal(0.0, NOISE, Q.size)
+        fit = fit_cluster(Q, y, SIGMA, (0,), [q0], qc - 0.002, q0 + 0.008, qc, line=line)
+        self.assertEqual((fit.a, fit.b), line)
+        self.check(fit, 0, 80.0, 0.002)
+
     def test_too_few_points(self):
         q = Q[:6]  # a line and one Gaussian: 5 parameters, 8 points needed
         fit = fit_cluster(q, np.ones(6), np.ones(6), (0,), [q[3]], q[0], q[-1], q[3])

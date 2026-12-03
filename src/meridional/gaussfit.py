@@ -206,11 +206,19 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
             cap = min(span / 4.0, gaps[i - 1] if i > 0 else np.inf, gaps[i] if i < n - 1 else np.inf)
             x0 += [max(above[j], 0.0), mu[i], initial_sigma(above, j, dq, cap)]
         x0 = np.array(x0)
-    if fixed:
-        x0[:2] = a0, b0
-    else:  # (a, b) -> the line at the window's ends
+    if not fixed:  # (a, b) -> the line at the window's ends
         x0[:2] = x0[0] + x0[1] * qw[0], x0[0] + x0[1] * qw[-1]
-    x0 = np.clip(x0, lo, hi)
+    # Heights start at least at the local noise (warm starts too): at A = 0 the centre and width
+    # do not change the model, the solver's steps along them run away (p ~ 1e19) and MINPACK's
+    # relative xtol then stops the whole fit at once, the other peaks barely moved.
+    near = np.abs(qw[None, :] - x0[3::3][:, None]).argmin(axis=1)
+    x0[2::3] = np.maximum(x0[2::3], 1.0 / w[near])
+    # and the doubly bounded parameters start just inside their bounds, where sin p is not flat
+    both = np.isfinite(lo) & np.isfinite(hi)
+    inner = np.where(both, 1e-3 * (hi - lo), 0.0)
+    x0 = np.clip(x0, lo + inner, hi - inner)
+    if fixed:  # as given: the bounds >= 0 are on a free line's end values, not on (a, b)
+        x0[:2] = a0, b0
 
     # Fitted in units of order 1 (q in profile steps from qc, y over its range) by MINPACK's
     # Levenberg-Marquardt, the bounds kept by a change of variables: A = p^2, mu and s =
