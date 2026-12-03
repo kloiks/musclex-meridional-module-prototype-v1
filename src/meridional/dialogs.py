@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QPushButton, QRadioButton, QScrollArea, QSpinBox, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+                               QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
 from . import cache
 from .calibrate_m3 import calibrate, from_m3
@@ -24,10 +24,7 @@ from .params import DEFAULTS, PEAKS_CSV, load_params, save_params
 PARAM_GROUPS = [
     ("Kymograph", [("width", "Meridional strip width (px)", None),
                    ("m3_rmin", "M3 search from radius (px)", None),
-                   ("d_m3", "M3 spacing (nm)", None),
-                   ("pos_lo", "Force figure: range from (px)", None),
-                   ("pos_hi", "Force figure: range to (px)", None),
-                   ("stretch", "Force figure: display px per position row", None)]),
+                   ("d_m3", "M3 spacing (nm)", None)]),
     ("Blank frames (automatic detection)", [("dark_fraction", "Blank if column sum < fraction of median", None),
                                             ("drop_pad", "Extra frames excluded either side", None)]),
     ("U-Net detection", [("unet_threshold", "Score threshold (0-1)", None),
@@ -97,6 +94,29 @@ def radio_group(title, choices, current):
         layout.addWidget(buttons[key])
     buttons.get(current, buttons[choices[0][0]]).setChecked(True)
     return box, buttons
+
+
+def foldable(box):
+    """(widget, fold): ``box`` under a clickable title that shows or hides it; fold(True) hides it."""
+    header = QToolButton(text=box.title(), checkable=True, checked=True)
+    header.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+    header.setStyleSheet("QToolButton { font-weight: bold; border: none }")
+    header.setToolTip("Click to show or hide this section")
+    box.setTitle("")
+    widget = QWidget()
+    layout = QVBoxLayout(widget)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    layout.addWidget(header)
+    layout.addWidget(box)
+
+    def show(shown):
+        header.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
+        box.setVisible(shown)
+
+    show(True)
+    header.toggled.connect(show)
+    return widget, lambda folded: header.setChecked(not folded)
 
 
 def checked(buttons):
@@ -212,9 +232,13 @@ class ParametersDialog(QDialog):
         sides = [QVBoxLayout(), QVBoxLayout()]
         for side in sides:
             columns.addLayout(side)
-        sides[0].addWidget(self.exclude_box(jobs, load_params()["width"]))
+        sides[0].addWidget(foldable(self.exclude_box(jobs, load_params()["width"]))[0])
+        folds = []  # the sections that start folded: all but the frames to exclude and the kymograph
         for title, items in PARAM_GROUPS:
-            sides[title.startswith(("Multiscale", "Labelling"))].addWidget(self.param_box(title, items))
+            widget, fold = foldable(self.param_box(title, items))
+            sides[title.startswith(("Multiscale", "Labelling"))].addWidget(widget)
+            if title != "Kymograph":
+                folds.append(fold)
         for side in sides:
             side.addStretch()
 
@@ -232,8 +256,15 @@ class ParametersDialog(QDialog):
         for side in sides:  # the scroll area has no size of its own: fit the dialog to its content
             side.activate()
         columns.activate()
-        size = columns.sizeHint()
-        self.resize(size.width() + 60, min(size.height() + 100, 900))
+        width = columns.sizeHint().width()  # wide enough for every section unfolded
+        for fold in folds:
+            fold(True)
+        for item in (side.itemAt(i) for side in sides for i in range(side.count())):
+            if item.widget():  # a section keeps its unfolded minimum size until its layout runs again
+                item.widget().layout().activate()
+        for side in sides:
+            side.invalidate()
+        self.resize(width + 60, min(columns.sizeHint().height() + 100, 900))
 
     def param_box(self, title, items):
         box = QGroupBox(title)
