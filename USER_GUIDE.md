@@ -27,7 +27,6 @@ For each recording it:
 4. Next to **Process patterns using**, choose a detector (default U-Net) and click the green **Process** button:
    - **U-Net peak detection** finds peaks in single frames with a trained neural network. Faster with a graphics card, but works without one.
    - **Multiscale peak detection** averages frames to find weak peaks, then follows them down to shorter times.
-   <!-- - **MaxFlow peak detection** runs multiscale first, then finds peaks in single frames only near the multiscale peaks, and links them over the whole recording at once (min-cost flow). Handles peaks that shift or split better than multiscale. -->
 5. Wait for `done` in the log. The plots appear below it.
 6. Check M3 position for the nm to px conversion with **Calibration…**. If you change it, run again.
 7. If you update any of parameters in the **Params** window, run again. 
@@ -166,23 +165,6 @@ Type frames and ranges such as `0-1, 40-60`. Frames are **numbered from 0**. The
 | Blank if column sum < fraction of median | 0.05 | A frame weaker than this fraction of a typical frame is blank |
 | Extra frames excluded either side | 1 | Also leave out this many frames before and after |
 
-**Max-flow detection** (guided by multiscale anchors)
-
-| Setting | Default | Meaning |
-|---|---|---|
-| Detection SNR in single frames | 1.5 | How strong a peak must be in one frame |
-| Profile smoothing (px) | 5 | Smooths each profile along the radius before detection (in place of the multiscale Profile smoothing; the background is still found as set in Background…) |
-| Guide anchors: max resolution scale | 8 | Use multiscale peaks found at this many frames averaged or fewer |
-| Guide anchors: r(t) read at scale | 8 | The corridor follows each anchor's position at this scale |
-| Corridor half-width around anchors (px) | 8 | Peaks further than this from every anchor are ignored |
-| Detection reward: log SNR where it changes sign | 0.3 | Weaker peaks cost, stronger ones pay. Higher = fewer, stronger peaks |
-| Max step per frame (px) | 25 | Largest jump allowed between linked peaks |
-| Step costing one unit (px) | 1.48 | Bigger = moving is cheaper |
-| Missing frames a link may bridge | 20 | Longest gap within a track |
-| Cost per missing frame | 2 | Bigger = gaps break tracks sooner |
-| Cost of starting / ending a track | 5 / 5 | Bigger = fewer, longer tracks |
-| Min detected frames of a track | 10 | Shorter tracks are dropped |
-
 **U-Net detection**
 
 | Setting | Default | Meaning |
@@ -228,6 +210,8 @@ Type frames and ranges such as `0-1, 40-60`. Frames are **numbered from 0**. The
 | Fit together within (% of d) | 4.0 | Tracks whose median d are closer than this, also in a chain, are fitted together on one linear background (C21 and C22 are 3.6 % apart) |
 | Window padding (% of d) | 3.0 | The fit window reaches this far beyond the outermost peaks of a group (at least 5 px) |
 | Resting frames (fixed background) | 2-20 | Frames (from 0) averaged to set the background, which is then the same in every frame. Excluded frames are skipped; if none is left, all frames are averaged |
+| Min FWHM (nm⁻¹, 0: none) | 0 | No fitted peak is narrower than this (never narrower than half a profile step) |
+| Max FWHM (nm⁻¹, 0: none) | 0.004 | No fitted peak is wider than this (never wider than its fit window), so a peak cannot spread into the low, wide background under it. Well-fitted peaks are mostly 0.0004–0.002 nm⁻¹ wide (M11 up to ~0.003); a value at the bound marks a doubtful fit |
 
 ## The plots
 
@@ -239,8 +223,8 @@ Time starts at the trigger (or at the first frame without a `.ddf`). The frame t
 |---|---|
 | time | Moves all plots to that time. `<` `>` step one group, `<<` `>>` two. Each slider lies under the time axes, which line up in all plots |
 | Peaks | Show only these, e.g. `M3, Tn`. The start of a name is enough; M1 does not include M10. Capitals matter. Repeated, with **Show unmatched tracks**, at the top right of the tracks and heights sections |
-| Grouping scale | Frames averaged in the kymographs, projections and background. With multiscale it also selects which tracks are shown; U-Net and max-flow tracks stay per frame. The same setting is repeated at the top right of the positions, heights and background sections. The last choice is remembered for the next session |
-| Show unmatched tracks | U-Net and max-flow: show the peaks without a name (X1, X2, …, dashed) |
+| Grouping scale | Frames averaged in the kymographs, projections and background. With multiscale it also selects which tracks are shown; U-Net tracks stay per frame. The same setting is repeated at the top right of the positions, heights and background sections. The last choice is remembered for the next session |
+| Show unmatched tracks | U-Net: show the peaks without a name (X1, X2, …, dashed) |
 | Kymograph intensity | Scale (log or counts) and contrast: **min** is white, **max** is black. **Auto** resets |
 | Range | Part of the d (nm) or px axis to show. **Apply range** sets it, **Show whole** resets |
 | projections x | Scale (linear by default, or log) and limits of the projections. **Apply** sets, **Auto** fits |
@@ -263,8 +247,7 @@ Smoothing changes the plotted lines only, not the saved data. The **Background i
 | `calibration.json`, `calibration_projection.png` | M3 calibration. The picture is not updated when M3 is set by hand |
 | `meridian_w<W>_g1.npy`, `.json`, `_log.png` | Kymograph: data, details, picture |
 | `meridian_w<W>_g1_force.png`, `.json`, `_events.csv`, `_traces.csv` | With a `.ddf`: figure, its settings, event times, force and length per sample |
-| `multiscale_w<W>/`, `unet_w<W>/` or `maxflow_w<W>/` | `tracks.csv` (peak positions and heights), `labels.csv` (names), `run.json` (settings used), `.npz` (data for the plots) |
-| `maxflow_w<W>/events.csv` | Splits and merges the max-flow tracker found |
+| `multiscale_w<W>/` or `unet_w<W>/` | `tracks.csv` (peak positions and heights), `labels.csv` (names), `run.json` (settings used), `.npz` (data for the plots) |
 | `<tracker>_w<W>/gaussian_fits_s<s>.csv` | Gaussian fits at grouping `s`, one row per peak and frame: d, height, FWHM, area, the fixed background line (`bg_line_fitted` = 0 where the resting fit failed and the line joins the window's ends), fit window. Written by the viewer; uses the current normalization |
 | `excluded_frames.json` | Frames to exclude, if you edited the list |
 | `equator_w<W>_g1.npy`, `.json` | Equatorial strip per frame, for **Normalization…** |
@@ -275,14 +258,14 @@ Smoothing changes the plotted lines only, not the saved data. The **Background i
 |---|---|
 | All d values are off, or few peaks are named | Check M3 in **Calibration…** |
 | Right peak, wrong or no name | Edit d or the tolerance in **Expected peaks…** |
-| Too few peaks | Lower the score threshold (U-Net), the SNR values (multiscale) or the detection SNR / reward (max-flow) |
+| Too few peaks | Lower the score threshold (U-Net) or the SNR values (multiscale) |
 | Too many false peaks | Raise them |
-| A track breaks or is lost | Raise the max step or missing frames (U-Net or max-flow), or the corridor half-width (multiscale or max-flow) |
+| A track breaks or is lost | Raise the max step or missing frames (U-Net), or the corridor half-width (multiscale) |
 | Force and images do not line up | Check the `.ddf` and that the `*_master.h5` file is there |
 
 ## CLI commands
 
-Run these from the project folder after `pip install -e .`. Add `--help` to any script except the GUI to see its options. Each step also has a command: `meridional-calibrate`, `meridional-kymograph`, `meridional-force`, `meridional-multiscale`, `meridional-unet`, `meridional-maxflow`.
+Run these from the project folder after `pip install -e .`. Add `--help` to any script except the GUI to see its options. Each step also has a command: `meridional-calibrate`, `meridional-kymograph`, `meridional-force`, `meridional-multiscale` and `meridional-unet`.
 
 **Install and start the app**
 
@@ -306,7 +289,6 @@ python -m meridional.kymo_force qf_results/kymo/meridian_w20_g1.npy LoActive1.dd
 # 4. Find the peaks: use any one
 python -m meridional.multiscale qf_results/kymo/meridian_w20_g1.npy --peaks config/expected_peaks.csv --params config/parameters.json
 python -m meridional.unet qf_results/kymo/meridian_w20_g1.npy --peaks config/expected_peaks.csv --params config/parameters.json
-python -m meridional.maxflow qf_results/kymo/meridian_w20_g1.npy --peaks config/expected_peaks.csv --params config/parameters.json
 ```
 
 | Script | Option | Meaning |
@@ -321,7 +303,7 @@ python -m meridional.maxflow qf_results/kymo/meridian_w20_g1.npy --peaks config/
 | `kymo_force.py` | `--pos-range LO HI` | Part of the kymograph to draw, in px (default 0 1200) |
 | | `--stretch` | Figure height (default 1.4) |
 | | `--frame-time` | Seconds per frame (default: from `*_master.h5`, else 0.005) |
-| `multiscale.py`, `unet.py`, `maxflow.py` | `--peaks` | Expected peaks file. Without it nothing is named |
+| `multiscale.py`, `unet.py` | `--peaks` | Expected peaks file. Without it nothing is named |
 | | `--params` | Parameters file. Without it the defaults are used |
 | | `--exclude` | Frames to leave out, e.g. `"0-1, 40-60"` (default: blank frames). A list edited in the app is not read here |
 | | `--out-dir` | Output folder (default: next to the kymograph) |
