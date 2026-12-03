@@ -60,7 +60,7 @@ The **Grouping scale** in the viewer shows the multiscale tracks at the level yo
 
 ### U-Net: a trained neural network reads the picture
 
-A U-Net is a kind of neural network that looks at an image and marks, pixel by pixel, what it was trained to find. This one was trained to find meridional peaks in kymographs.
+A U-Net is a kind of neural network that looks at an image and marks, pixel by pixel, what it was trained to find. This one was trained to find meridional peaks in kymographs on simulated synthetic data similar to actual diffraction data.
 
 1. The kymograph is prepared the same way as in training: log intensity, background removed, noise scaled to the same level.
 2. The network looks at the **whole kymograph at once**. Like a person reading it by eye, it uses the neighbouring frames and positions as well as the point itself. It gives every pixel a **score from 0 to 1** for how sure it is that a peak is there.
@@ -72,6 +72,8 @@ Tracks that match no expected peak are kept as **X1, X2, …** (shown with **Sho
 
 *Good at:* peaks that move, appear or disappear, and positions in single frames with no averaging. It is faster with a graphics card.
 *Less good at:* very faint peaks, and patterns that look unlike what it was trained on. Its score is not an SNR. If it misses peaks you can see, lower the threshold; if it finds false ones, raise it.
+
+In cases where it misses consistently a feature, please report so that we can correct this behavior. 
 
 ### Which one to use
 
