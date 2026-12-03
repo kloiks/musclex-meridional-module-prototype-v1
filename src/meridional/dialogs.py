@@ -65,7 +65,9 @@ PARAM_GROUPS = [
                                ("gauss_pad_pct", "Window padding (% of d)", None),
                                ("gauss_rest_frames", "Resting frames (fixed background)", None),
                                ("gauss_fwhm_min", "Min FWHM (nm⁻¹, 0: none)", None),
-                               ("gauss_fwhm_max", "Max FWHM (nm⁻¹, 0: none)", None)]),
+                               ("gauss_fwhm_max", "Max FWHM (nm⁻¹, 0: none)", None),
+                               ("gauss_bg_max", "Max flat background (× window median, 0: none)", None),
+                               ("gauss_bg_zero", "Flat background fixed at 0", None)]),
 ]
 MINIMUMS = {"base": 2}  # the other numbers start at 0
 DECIMALS = {"gauss_fwhm_min": (5, 0.0005), "gauss_fwhm_max": (5, 0.0005)}  # (decimals, step); default (3, 0.1)
@@ -336,6 +338,8 @@ class ParametersDialog(QDialog):
         if choices:
             w = QComboBox()
             w.addItems(choices)
+        elif isinstance(DEFAULTS[key], bool):
+            w = QCheckBox()
         elif isinstance(DEFAULTS[key], str):  # a frame list
             w = QLineEdit()
             w.setToolTip("Frames from 0, e.g. 2-20")
@@ -352,6 +356,8 @@ class ParametersDialog(QDialog):
                 w.setCurrentText(str(values[key]))
             elif isinstance(w, QLineEdit):
                 w.setText(str(values[key]))
+            elif isinstance(w, QCheckBox):
+                w.setChecked(bool(values[key]))
             else:
                 w.setValue(values[key])
 
@@ -386,7 +392,8 @@ class ParametersDialog(QDialog):
         for out, frames in lists:
             save_excluded(out, frames)
         save_params({key: w.currentText() if isinstance(w, QComboBox) else
-                     w.text().strip() if isinstance(w, QLineEdit) else w.value()
+                     w.text().strip() if isinstance(w, QLineEdit) else
+                     w.isChecked() if isinstance(w, QCheckBox) else w.value()
                      for key, w in self.widgets.items()})
         self.accept()
 

@@ -150,7 +150,8 @@ class Recording:
     def gauss_settings():
         p = load_params()
         return (float(p["gauss_group_pct"]), float(p["gauss_pad_pct"]), str(p["gauss_rest_frames"]),
-                float(p["gauss_fwhm_min"]), float(p["gauss_fwhm_max"]))
+                float(p["gauss_fwhm_min"]), float(p["gauss_fwhm_max"]), float(p["gauss_bg_max"]),
+                bool(p["gauss_bg_zero"]))
 
     def has_gauss(self):
         """Whether the Gaussian fits at the current grouping and settings are computed already."""
@@ -185,7 +186,7 @@ class Recording:
         """GaussFits at the current grouping: every peak tracked (at scale k) in each kept frame,
         fitted on the profile minus the resting hull, on its cluster's line fixed from the resting
         average; computed once, then written to <tracking folder>/gaussian_fits_s<s>.csv."""
-        group_pct, pad_pct, rest_text, *fwhm = settings = self.gauss_settings()
+        group_pct, pad_pct, rest_text, *fwhm, bg_max, bg_zero = settings = self.gauss_settings()
         key = (self.s, *settings)
         if key not in self._gauss:
             r = self.r[self.k] * self.inv  # q
@@ -197,7 +198,7 @@ class Recording:
             for a in tracks:
                 at_rest = r[a, rest.cols]
                 rest_q[a] = float(np.nanmedian(at_rest if np.isfinite(at_rest).any() else r[a]))
-            lines = gaussfit.rest_lines(self.q, rest.flat, rest.sigma, plan, rest_q, fwhm)
+            lines = gaussfit.rest_lines(self.q, rest.flat, rest.sigma, plan, rest_q, fwhm, bg_max, bg_zero)
 
             arrays = {name: np.full(r.shape, np.nan) for name in ("area", "fwhm", "height", "centre")}
             per_frame, prev = [], {}
@@ -224,17 +225,18 @@ class Recording:
         if not self.track_dir:
             return
         path = os.path.join(self.track_dir, f"gaussian_fits_s{self.s}.csv")
-        f_lo, f_hi = self.gauss_settings()[3:]
+        f_lo, f_hi, bg_max, bg_zero = self.gauss_settings()[3:]
         try:
             with open(path, "w", newline="") as f:
                 rest = format_frames(self.frames[fits.rest.cols])
-                f.write(f"# Gaussian fits on a linear background, grouping {self.s}, tracker scale "
+                line = "fixed at 0" if bg_zero else f"at most {bg_max:g} x the window's median (0: no bound)"
+                f.write(f"# Gaussian fits on a flat background {line}, grouping {self.s}, tracker scale "
                         f"{int(self.scales[self.k])}; FWHM bounds {f_lo:g}-{f_hi:g} nm^-1 (0: none); intensities "
                         f"{'normalised' if self.norm_note else 'as measured'}"
                         f"{self.norm_note}; q, fwhm in nm^-1, area in I nm^-1\n"
                         f"# background fixed for all frames (hull and each cluster's line) from the average of "
                         f"frames {rest}{'; ' + fits.rest.note if fits.rest.note else ''}; bg_line_fitted = 0: "
-                        f"the resting fit failed, the line joins the window's ends\n")
+                        f"the resting fit failed, the line is at the window's ends' mean\n")
                 w = csv.writer(f)
                 w.writerow(["frame", "time_s", "track", "name", "cluster", "d_nm", "q", "height", "fwhm_q", "area",
                             "bg_intercept", "bg_slope", "bg_q_centre", "bg_line_fitted", "window_q_lo", "window_q_hi",

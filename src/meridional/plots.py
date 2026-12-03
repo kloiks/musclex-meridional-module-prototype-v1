@@ -225,21 +225,21 @@ class Projection:
 GAUSS_MODES = {  # dropdown text -> (GaussFits field, left axis label, label format, log y)
     "Integrated intensity": ("area", "integrated intensity (I·nm⁻¹)", "{:.3g}", True),
     "Width (FWHM)": ("fwhm", "FWHM (nm⁻¹)", "{:.2e}", False),
-    "Height": ("height", "height above the fixed linear background", "{:.3g}", True),
+    "Height": ("height", "height above the fixed flat background", "{:.3g}", True),
 }
 FIT_COLOR = "#222222"
 
 
 class GaussProjection(Projection):
     """The profile at the slider time minus the resting hull, with the Gaussian fits: each cluster's
-    linear background, fixed from the resting frames (dashed), the sum of its Gaussians (dark), each Gaussian (faint) and, for the
+    flat background, fixed from the resting frames (dashed), the sum of its Gaussians (dark), each Gaussian (faint) and, for the
     shown peaks, the quantity measured: the height (horizontal line), the FWHM (vertical line at half
     height) or the area (filled)."""
 
     def __init__(self, ax, rec, values, log, xlim):
         super().__init__(ax, rec, "gauss", values, log, xlim)
         self.color, self.artists = rec.color, []
-        self.extra.set_linestyle("--")  # unused; stands for the linear backgrounds in the legend
+        self.extra.set_linestyle("--")  # unused; stands for the flat backgrounds in the legend
 
     def clear(self, message=""):
         for a in self.artists:

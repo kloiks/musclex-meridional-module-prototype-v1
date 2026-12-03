@@ -551,7 +551,7 @@ class Viewer(QWidget):
                                                   self.range.log, self.range.xlim)
                                   for r, ax, band in zip(self.recs, right, inside)]
         pr = self.gauss_projections[0]
-        pr.ax.legend([pr.extra], ["fixed linear background\n(resting frames)"], fontsize=6, loc="lower right",
+        pr.ax.legend([pr.extra], ["fixed flat background\n(resting frames)"], fontsize=6, loc="lower right",
                      frameon=False)
         if log:
             ax_g.set_yscale("log")

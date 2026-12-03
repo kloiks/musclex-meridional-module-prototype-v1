@@ -207,11 +207,13 @@ Type frames and ranges such as `0-1, 40-60`. Frames are **numbered from 0**. The
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Fit together within (% of d) | 4.0 | Tracks whose median d are closer than this, also in a chain, are fitted together on one linear background (C21 and C22 are 3.6 % apart) |
+| Fit together within (% of d) | 4.0 | Tracks whose median d are closer than this, also in a chain, are fitted together on one flat background (C21 and C22 are 3.6 % apart) |
 | Window padding (% of d) | 3.0 | The fit window reaches this far beyond the outermost peaks of a group (at least 5 px) |
 | Resting frames (fixed background) | 2-20 | Frames (from 0) averaged to set the background, which is then the same in every frame. Excluded frames are skipped; if none is left, all frames are averaged |
 | Min FWHM (nm⁻¹, 0: none) | 0 | No fitted peak is narrower than this (never narrower than half a profile step) |
 | Max FWHM (nm⁻¹, 0: none) | 0.004 | No fitted peak is wider than this (never wider than its fit window), so a peak cannot spread into the low, wide background under it. Well-fitted peaks are mostly 0.0004–0.002 nm⁻¹ wide (M11 up to ~0.003); a value at the bound marks a doubtful fit |
+| Max flat background (× window median, 0: none) | 2.0 | The flat background line under each group of peaks is at most this many times the median of the resting profile in the group's fit window, so the line cannot rise into the peaks |
+| Flat background fixed at 0 | off | On: no line is fitted under the peaks; the Gaussians stand on 0 (the curved background is still subtracted), and Max flat background is not used |
 
 ## The plots
 
@@ -234,7 +236,7 @@ Time starts at the trigger (or at the first frame without a `.ddf`). The frame t
 | Smooth fitted values | Smooths the fitted lines over time; default 10 frames, 1 = off |
 | Time panel y (Gaussian peak fitting) | Scale (auto: log for intensity and height, linear for width) and limits of the left panel, e.g. to hide a failed fit's extreme values. **Apply** sets, **Auto** fits again; changing the scale or what is shown fits again too |
 
-**Gaussian peak fitting: integrated intensity, width, height.** Every tracked peak in each frame (at the grouping scale) is fitted with a Gaussian on a straight background line, which is kept at or above 0 at both ends of the window (the profile is already background-subtracted). The background is **fixed for the whole sequence**, so a change in the background does not change the fitted values: it is found once, on the average of the resting frames (default 2-20). That average gives the curved background (hull or fit, as set in **Background…**), which is subtracted from every frame, and, for each group of peaks, the straight line under them. Groups and fit windows are set from each track's median position; tracks within 4 % of each other in d share one line and are fitted together. In each frame only the Gaussians of the peaks found there are fitted. Width is the FWHM in nm⁻¹; integrated intensity is the area of the Gaussian in I·nm⁻¹; height is measured from the line. The projections show each fit: the line dashed, the sum of the Gaussians dark, each Gaussian faint. The measured value is marked: a horizontal bar (height), a vertical bar at half height (width) or a filled area (integrated intensity). Fitting takes a few seconds per recording the first time a grouping is shown; it is not repeated after that.
+**Gaussian peak fitting: integrated intensity, width, height.** Every tracked peak in each frame (at the grouping scale) is fitted with a Gaussian on a flat background line, parallel to the projection axis (vertical in the projections), kept at or above 0 (the profile is already background-subtracted) and at most **Max flat background** × the median of the profile in the fit window. The background is **fixed for the whole sequence**, so a change in the background does not change the fitted values: it is found once, on the average of the resting frames (default 2-20). That average gives the curved background (hull or fit, as set in **Background…**), which is subtracted from every frame, and, for each group of peaks, the flat line under them. Groups and fit windows are set from each track's median position; tracks within 4 % of each other in d share one line and are fitted together. In each frame only the Gaussians of the peaks found there are fitted. Width is the FWHM in nm⁻¹; integrated intensity is the area of the Gaussian in I·nm⁻¹; height is measured from the line. The projections show each fit: the line dashed, the sum of the Gaussians dark, each Gaussian faint. The measured value is marked: a horizontal bar (height), a vertical bar at half height (width) or a filled area (integrated intensity). Fitting takes a few seconds per recording the first time a grouping is shown; it is not repeated after that.
 
 Smoothing changes the plotted lines only, not the saved data. The **Background intensity** section has its own range (default 3–80 nm), which also sets where the background area is measured.
 
@@ -248,7 +250,7 @@ Smoothing changes the plotted lines only, not the saved data. The **Background i
 | `meridian_w<W>_g1.npy`, `.json`, `_log.png` | Kymograph: data, details, picture |
 | `meridian_w<W>_g1_force.png`, `.json`, `_events.csv`, `_traces.csv` | With a `.ddf`: figure, its settings, event times, force and length per sample |
 | `multiscale_w<W>/` or `unet_w<W>/` | `tracks.csv` (peak positions and heights), `labels.csv` (names), `run.json` (settings used), `.npz` (data for the plots) |
-| `<tracker>_w<W>/gaussian_fits_s<s>.csv` | Gaussian fits at grouping `s`, one row per peak and frame: d, height, FWHM, area, the fixed background line (`bg_line_fitted` = 0 where the resting fit failed and the line joins the window's ends), fit window. Written by the viewer; uses the current normalization |
+| `<tracker>_w<W>/gaussian_fits_s<s>.csv` | Gaussian fits at grouping `s`, one row per peak and frame: d, height, FWHM, area, the fixed background line (`bg_slope` always 0; `bg_line_fitted` = 0 where the resting fit failed and the line is at the mean of the window's ends), fit window. Written by the viewer; uses the current normalization |
 | `excluded_frames.json` | Frames to exclude, if you edited the list |
 | `equator_w<W>_g1.npy`, `.json` | Equatorial strip per frame, for **Normalization…** |
 

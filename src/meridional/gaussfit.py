@@ -1,10 +1,13 @@
-"""Gaussian fits of the tracked peaks, on a linear background fixed for the whole sequence.
+"""Gaussian fits of the tracked peaks, on a flat background fixed for the whole sequence.
 
 Tracks whose median d lie within ``gauss_group_pct`` % of a neighbour's (chained: A-B-C is one
 cluster even if A and C are further apart) are fitted together, as a sum of Gaussians on one
-shared line:
+shared background line:
 
     y(q) = a + b (q - q_c) + sum_i A_i exp(-(q - mu_i)^2 / (2 s_i^2))
+
+The line fitted is flat (b = 0: parallel to the projection axis), with 0 <= a <= ``bg_max`` x the
+median of the profile in the window (``bg_max`` 0: no upper bound), or fixed at a = 0.
 
 over the cluster's d range padded by ``gauss_pad_pct`` % of d each side.  The clusters, their
 windows and their lines (a, b) are set once: the line is fitted, with the Gaussians, to the
@@ -169,19 +172,29 @@ def sigma_bounds(fwhm, dq, span):
     return lo, max(hi, 1.5 * lo)
 
 
-def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=None, fwhm=None):
+def line_cap(y, bg_max):
+    """Upper bound of a flat line under the profile values ``y`` of a window: ``bg_max`` x their
+    median (at least 0); inf for bg_max 0 or None."""
+    if not bg_max or bg_max <= 0:
+        return np.inf
+    y = y[np.isfinite(y)]
+    return max(bg_max * float(np.median(y)), 0.0) if y.size else 0.0
+
+
+def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=None, fwhm=None, bg_max=None):
     """ClusterFit of the peaks at ``centres`` (ascending q) in the profile y(q) over the window
-    [q_lo, q_hi].  ``line``: (a, b) of a fixed background line a + b (q - qc), or None to fit it too.
+    [q_lo, q_hi].  ``line``: (a, b) of a fixed background line a + b (q - qc), or None to fit a flat
+    one (b = 0, 0 <= a <= ``bg_max`` x the median of y in the window; see line_cap).
     ``init``: the params [a, b, (A, mu - qc, s) ...] of a previous fit (warm start), or None.
     ``fwhm``: (lo, hi) bounds of each FWHM in q (0 or None: unbounded; see sigma_bounds)."""
     centres = np.asarray(centres, dtype=float)
     inside = (q >= q_lo) & (q <= q_hi) & np.isfinite(y)
     n = len(centres)
     fixed = line is not None
-    a0, b0 = line if fixed else (np.nan, np.nan)
+    a0, b0 = line if fixed else (np.nan, 0.0)
     failed = ClusterFit(tuple(tracks), a0, b0, qc, q_lo, q_hi, centres.copy(),
                         np.full(n, np.nan), np.full(n, np.nan), False)
-    if inside.sum() < (0 if fixed else 2) + 3 * n + 3:  # more points than parameters
+    if inside.sum() < (0 if fixed else 1) + 3 * n + 3:  # more points than parameters
         return failed
     qw, yw = q[inside] - qc, y[inside]
     w = 1.0 / np.maximum(sigma[inside], 1e-12)
@@ -196,10 +209,11 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
     gaps = np.diff(mu)
     s_lo, s_hi = sigma_bounds(fwhm, dq, span)
 
-    # the line is fitted as its values at the window's ends, both >= 0 (the profile is already
-    # hull-subtracted: a negative line only lets a too-wide Gaussian stand on it)
+    # a free line is flat, 0 <= a <= a_max (the profile is already hull-subtracted: a negative line
+    # only lets a too-wide Gaussian stand on it, a high one eats the peaks)
+    a_max = line_cap(yw, bg_max)
     lo = [0.0, 0.0]
-    hi = [np.inf, np.inf]
+    hi = [max(a_max, 1e-12 * max(float(np.ptp(yw)), 1e-12)), 0.0]
     for i in range(n):
         lo += [0.0, mu_lo[i], s_lo]
         hi += [np.inf, mu_hi[i], s_hi]
@@ -211,8 +225,7 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
         if fixed:
             slope, base = b0, a0 + b0 * qw
         else:
-            slope = (yw[-1] - yw[0]) / span if span > 0 else 0.0
-            base = yw[0] + slope * (qw - qw[0])
+            slope, base = 0.0, np.full_like(qw, np.clip(min(yw[0], yw[-1]), 0.0, a_max))
         above = yw - base
         x0 = [float(np.interp(0.0, qw, base)), slope]
         for i in range(n):
@@ -220,8 +233,8 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
             cap = min(span / 4.0, gaps[i - 1] if i > 0 else np.inf, gaps[i] if i < n - 1 else np.inf)
             x0 += [max(above[j], 0.0), mu[i], initial_sigma(above, j, dq, cap)]
         x0 = np.array(x0)
-    if not fixed:  # (a, b) -> the line at the window's ends
-        x0[:2] = x0[0] + x0[1] * qw[0], x0[0] + x0[1] * qw[-1]
+    if not fixed:  # flat
+        x0[1] = 0.0
     # Heights start at least at the local noise (warm starts too): at A = 0 the centre and width
     # do not change the model, the solver's steps along them run away (p ~ 1e19) and MINPACK's
     # relative xtol then stops the whole fit at once, the other peaks barely moved.
@@ -235,70 +248,58 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
         x0[:2] = a0, b0
 
     # Fitted in units of order 1 (q in profile steps from qc, y over its range) by MINPACK's
-    # Levenberg-Marquardt, the bounds kept by a change of variables: A = p^2, mu and s =
-    # lo + (hi - lo)(1 + sin p) / 2.  A fixed line is kept out of the parameters.
+    # Levenberg-Marquardt, the bounds kept by a change of variables: A = p^2, mu, s and a free
+    # line's a = lo + (hi - lo)(1 + sin p) / 2.  The slope (0, or a fixed line) is not fitted.
     ys = max(float(np.ptp(yw)), 1e-12)
-    # parameter = scaled parameter * scale; a free line's two are its end values (in units of ys)
-    scale = np.array([ys, ys if not fixed else ys / dq] + [ys, dq, dq] * n)
+    scale = np.array([ys, ys / dq] + [ys, dq, dq] * n)  # parameter = scaled parameter * scale
     u, yu, wu = qw / dq, yw / ys, w * ys
-    first = 2 if fixed else 0  # the parameters fitted: all, or the Gaussians'
-    to = Bounded(lo[first:] / scale[first:], hi[first:] / scale[first:])
-    head = x0[:2] / scale[:2]  # the fixed line, scaled
-    # a free line: scaled (a, b) = ends_to_ab @ (value at u[0], value at u[-1])
-    u0, du = u[0], max(u[-1] - u[0], 1e-12)
-    ends_to_ab = np.array([[1.0 + u0 / du, -u0 / du], [-1.0 / du, 1.0 / du]])
+    fitted = np.r_[[] if fixed else [0], 2:len(x0)].astype(int)  # a (free line) and the Gaussians'
+    to = Bounded(lo[fitted] / scale[fitted], hi[fitted] / scale[fitted])
+    xs0 = x0 / scale
 
     def full(p):
-        x = to.x(p)
-        if fixed:
-            return np.concatenate([head, x])
-        return np.concatenate([ends_to_ab @ x[:2], x[2:]])
+        x = xs0.copy()
+        x[fitted] = to.x(p)
+        return x
 
     def jac(p):
-        j = jacobian(full(p), u, wu)
-        if fixed:
-            j = j[:, 2:]
-        else:
-            j = np.column_stack([j[:, :2] @ ends_to_ab, j[:, 2:]])
-        return j * to.dx(p)
+        return jacobian(full(p), u, wu)[:, fitted] * to.dx(p)
 
     try:
-        res = least_squares(lambda p: (model(full(p), u) - yu) * wu, to.p(x0[first:] / scale[first:]),
+        res = least_squares(lambda p: (model(full(p), u) - yu) * wu, to.p(xs0[fitted]),
                             jac=jac, method="lm", max_nfev=400)
     except ValueError:
         return failed
-    x = full(res.x)
-    x[:2] *= (ys, ys / dq)  # scaled (a, b) -> (a, b)
-    x[2:] *= scale[2:]
-    if fixed:
-        x[:2] = a0, b0
+    x = full(res.x) * scale
+    x[:2] = (a0, b0) if fixed else (min(x[0], a_max), 0.0)
     g = x[2:].reshape(-1, 3)
     return ClusterFit(tuple(tracks), float(x[0]), float(x[1]), qc, q_lo, q_hi, g[:, 1] + qc,
                       g[:, 0].copy(), g[:, 2].copy(), bool(res.success))
 
 
-def end_line(q, y, cl, n_end=3):
-    """(a, b) of the straight line through the mean (clipped at 0) of the ``n_end`` outer points at
-    each end of the window (the fallback when the resting profile cannot be fitted)."""
+def end_line(q, y, cl, n_end=3, bg_max=None):
+    """(a, 0) of the flat line at the mean of the ``n_end`` outer points at each end of the window,
+    kept within 0 and line_cap (the fallback when the resting profile cannot be fitted)."""
     inside = np.flatnonzero((q >= cl.q_lo) & (q <= cl.q_hi) & np.isfinite(y))
     if len(inside) < 2:
         return 0.0, 0.0
-    ends = [inside[:n_end], inside[-n_end:]]
-    (q1, y1), (q2, y2) = ((q[e].mean() - cl.qc, max(y[e].mean(), 0.0)) for e in ends)
-    b = (y2 - y1) / (q2 - q1) if q2 > q1 else 0.0
-    return float(y1 - b * q1), float(b)
+    ends = np.r_[inside[:n_end], inside[-n_end:]]
+    return float(np.clip(y[ends].mean(), 0.0, line_cap(y[inside], bg_max))), 0.0
 
 
-def rest_lines(q, flat, sigma, plan, rest_q, fwhm=None):
-    """[(a, b, fitted)] per Cluster of ``plan``: its line fitted, with its peaks' Gaussians, to the
-    resting profile; ``rest_q``: {track: q at rest}.  fitted = False: the fit failed, the line is
-    through the window's ends."""
+def rest_lines(q, flat, sigma, plan, rest_q, fwhm=None, bg_max=None, zero=False):
+    """[(a, b, fitted)] per Cluster of ``plan``: its flat line (b = 0, 0 <= a <= ``bg_max`` x the
+    window's median) fitted, with its peaks' Gaussians, to the resting profile; ``rest_q``:
+    {track: q at rest}.  fitted = False: the fit failed, the line is at the window's ends' mean.
+    ``zero``: every line fixed at 0 (a = b = 0, not fitted)."""
+    if zero:
+        return [(0.0, 0.0, True) for _ in plan]
     out = []
     for cl in plan:
         order = sorted(cl.tracks, key=lambda t: rest_q[t])
         fit = fit_cluster(q, flat, sigma, order, [rest_q[t] for t in order], cl.q_lo, cl.q_hi, cl.qc,
-                          fwhm=fwhm)
-        out.append((fit.a, fit.b, True) if fit.ok else (*end_line(q, flat, cl), False))
+                          fwhm=fwhm, bg_max=bg_max)
+        out.append((fit.a, fit.b, True) if fit.ok else (*end_line(q, flat, cl, bg_max=bg_max), False))
     return out
 
 

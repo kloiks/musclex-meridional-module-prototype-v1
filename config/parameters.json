@@ -39,7 +39,7 @@
   "maxflow_c_exit": 5.0,
   "maxflow_min_length": 10,
   "width": 20,
-  "grouping": 2,
+  "grouping": 4,
   "m3_rmin": 250,
   "d_m3": 14.34,
   "pos_lo": 0,
@@ -50,5 +50,9 @@
   "norm_frames": "2-20",
   "gauss_group_pct": 6.0,
   "gauss_pad_pct": 3.0,
-  "gauss_rest_frames": "2-20"
+  "gauss_rest_frames": "2-20",
+  "gauss_fwhm_min": 0.0,
+  "gauss_fwhm_max": 0.004,
+  "gauss_bg_max": 2.0,
+  "gauss_bg_zero": false
 }

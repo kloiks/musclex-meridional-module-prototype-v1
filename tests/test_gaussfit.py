@@ -85,6 +85,7 @@ class Fits(unittest.TestCase):
         self.assertEqual([f.tracks for f in fits], [(7,), (9,)])
         for fit, (a, b, _) in zip(fits, lines):
             self.assertEqual((fit.a, fit.b), (a, b))
+            self.assertEqual(b, 0.0)  # flat
         self.assertAlmostEqual(float(fits[0].line(fits[0].qc)), 5.0 + 20.0 * (fits[0].qc - 0.1), delta=1.5)
 
     def test_background_change_goes_into_peaks(self):
@@ -152,15 +153,47 @@ class Fits(unittest.TestCase):
         self.assertFalse(fit.ok)
         self.assertTrue(np.isnan(fit.amp).all())
 
+    def test_free_line_flat_and_capped(self):
+        """A free line is flat; it is never above bg_max x the window's median, also under a strong
+        slope and offset that would pull it higher."""
+        q0, qc = 0.14, 0.14
+        y = 30.0 + 4000.0 * (Q - qc) + gaussian(80.0, 1 / q0, 0.0015)
+        y = y + np.random.default_rng(8).normal(0.0, NOISE, Q.size)
+        q_lo, q_hi = q0 - 0.006, q0 + 0.006
+        args = (Q, y, SIGMA, (0,), [q0], q_lo, q_hi, qc)
+        median = float(np.median(y[(Q >= q_lo) & (Q <= q_hi)]))
+        free = fit_cluster(*args, bg_max=0.0)
+        self.assertTrue(free.ok)
+        self.assertEqual(free.b, 0.0)
+        self.assertGreater(free.a, 0.5 * median)
+        for bg_max in (0.5, 0.2):
+            capped = fit_cluster(*args, bg_max=bg_max)
+            self.assertTrue(capped.ok)
+            self.assertEqual(capped.b, 0.0)
+            self.assertLessEqual(capped.a, bg_max * median * (1 + 1e-9))
+
+    def test_zero_line(self):
+        """zero=True: every resting line is (0, 0), and the frames are fitted on it."""
+        tracks, qs = [7, 8, 9], [1 / 14.34, 1 / 14.05, 1 / 7.17]
+        plan = plan_clusters(tracks, qs, 3.0, 3.0, DQ)
+        lines = rest_lines(Q, profile(TRUTH), SIGMA, plan, dict(zip(tracks, qs)), zero=True)
+        self.assertEqual(lines, [(0.0, 0.0, True)] * len(plan))
+        fits, _ = fit_frame(Q, profile(TRUTH, seed=9, offset=0.0, slope=0.0), SIGMA, dict(zip(tracks, qs)),
+                            plan, lines)
+        for fit in fits:
+            self.assertTrue(fit.ok)
+            self.assertEqual((fit.a, fit.b), (0.0, 0.0))
+        self.check(fits[1], 0, 80.0, 0.002)
+
     def test_rest_fallback(self):
-        """A resting profile that cannot be fitted gives the line through the window's ends."""
+        """A resting profile that cannot be fitted gives the flat line at the window's ends' mean."""
         plan = plan_clusters([0], [Q[700]], 3.0, 0.01, DQ)  # the minimum window: 11 points
-        # a straight line on 7 points only: too few for a line and a Gaussian
-        y_ends = np.where(np.abs(Q - plan[0].qc) <= 3.5 * DQ, 2.0 + 30.0 * (Q - plan[0].qc), np.nan)
+        # a sloping line on 5 points only: too few for a flat line and a Gaussian (7 needed)
+        y_ends = np.where(np.abs(Q - plan[0].qc) <= 2.5 * DQ, 2.0 + 30.0 * (Q - plan[0].qc), np.nan)
         (a, b, fitted), = rest_lines(Q, y_ends, SIGMA, plan, {0: Q[700]})
         self.assertFalse(fitted)
-        self.assertAlmostEqual(a, 2.0, delta=1e-6)
-        self.assertAlmostEqual(b, 30.0, delta=1e-3)
+        self.assertAlmostEqual(a, 2.0, delta=1e-6)  # symmetric about qc
+        self.assertEqual(b, 0.0)
 
 
 if __name__ == "__main__":
