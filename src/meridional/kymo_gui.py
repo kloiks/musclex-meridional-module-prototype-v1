@@ -12,7 +12,7 @@ detector chosen in "Process patterns using" (U-Net by default):
        config/expected_peaks.csv):
        "U-Net peak detection"       unet.process       -> unet_w<W>/
        "Multiscale peak detection"  multiscale.process -> multiscale_w<W>/
-       "MaxFlow peak detection"     maxflow.process    -> maxflow_w<W>/ (guided by the
+       "MaxFlow peak detection"     maxflow.process    -> maxflow_w<W>/ (hidden for now; guided by the
                                     multiscale anchors, so multiscale_w<W>/ is made too)
 A step whose data and settings have not changed (cache.py) is not repeated.
 
@@ -33,7 +33,7 @@ from PySide6.QtCore import QSettings, Qt, QThread, Signal
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from . import maxflow
+from . import maxflow  # noqa: F401  (its option is hidden below)
 from . import multiscale
 from . import unet
 from .calibrate_m3 import load_or_calibrate
@@ -52,9 +52,10 @@ DETECTORS = (  # name in the list, module, tooltip; the first is the default
      "Find the peaks in single frames with the new_w61 U-Net"),
     ("Multiscale peak detection", multiscale,
      "Track the peaks by averaging frames to find weak peaks, then following them down to single frames"),
-    ("MaxFlow peak detection", maxflow,
-     "Find the multiscale anchors, then detect peaks in single frames inside corridors around the anchors "
-     "and link them by one global min-cost flow"),
+    # hidden for now; to offer it again, uncomment it here and its parameters in dialogs.PARAM_GROUPS
+    # ("MaxFlow peak detection", maxflow,
+    #  "Find the multiscale anchors, then detect peaks in single frames inside corridors around the anchors "
+    #  "and link them by one global min-cost flow"),
 )
 PROCESS_STYLE = """
 QPushButton { background: #2f9e44; color: white; font-weight: bold; padding: 4px 18px; border: none; border-radius: 4px; }
