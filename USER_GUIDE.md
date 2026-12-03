@@ -2,7 +2,7 @@
 
 ## What it is for
 
-This app shows how the meridional X-ray reflections of muscle (M3, M6, Tn1, …) move and change in strength over time. It can also show the force and length recorded at the same time, and compare up to three recordings.
+This app shows how the meridional X-ray reflections of muscle (M3, M6, Tn1, …) move and change in strength over time. It can also show the force and length recorded at the same time, and compare up to four recordings.
 
 For each recording it:
 
@@ -13,21 +13,76 @@ For each recording it:
 
 **You need:** a folder of quadrant-folded TIFF images (`qf_results`) and, optionally, the Aurora `.ddf` force file.
 
-**Words used here:** *d* is the spacing of a reflection in nm. *Radius* is the distance from the image centre in pixels (px). *SNR* is how far a peak stands above the noise. A *track* is one peak followed over time.
+**Terminology:**
+* *d* is the spacing of a reflection in nm.
+* *Radius* is the distance from the image centre in pixels (px).
+* *SNR* is how far a peak stands above the noise.
+* *Track* is one peak followed over time.
 
 ## Quick start
 
 1. Start the app: `meridional-gui` (or `python -m meridional`)
-2. Click **QF folder…** and choose the images. Optionally choose a **DDF file…** and an **Output…** folder (default: `kymo` inside the image folder).
-3. Fill in row 2 to compare a second recording. **+ Add third folder** adds another.
+2. Click **QF folder…** and choose the images. Optionally choose a **DDF file…** (the file dialog opens in the folder that holds the image folder) and an **Output…** folder (default: `kymo` inside the image folder).
+3. Fill in row 2 to compare a second recording. **+ Add third folder** and **+ Add fourth folder** add more rows; **− Remove third/fourth folder** removes the last row and its recording from the plots.
 4. Next to **Process patterns using**, choose a detector (default U-Net) and click the green **Process** button:
    - **U-Net peak detection** finds peaks in single frames with a trained neural network. Faster with a graphics card, but works without one.
    - **Multiscale peak detection** averages frames to find weak peaks, then follows them down to shorter times.
-   - **MaxFlow peak detection** runs multiscale first, then finds peaks in single frames only near the multiscale peaks, and links them over the whole recording at once (min-cost flow). Handles peaks that shift or split better than multiscale.
+   <!-- - **MaxFlow peak detection** runs multiscale first, then finds peaks in single frames only near the multiscale peaks, and links them over the whole recording at once (min-cost flow). Handles peaks that shift or split better than multiscale. -->
 5. Wait for `done` in the log. The plots appear below it.
-6. Check M3 with **Calibration…**. If you change it, run again.
+6. Check M3 position for the nm to px conversion with **Calibration…**. If you change it, run again.
+7. If you update any of parameters in the **Params** window, run again. 
 
-Steps that have not changed are skipped when you run again. **Clear second folder** empties row 2 and removes it from the plots.
+Steps that have not changed are skipped when you run again (loaded from cache).
+
+## How the peaks are found
+
+Both detectors start from the kymograph, where each column is the intensity along the meridian in one frame. Both do the same three things:
+
+1. **find** the peaks: the bumps in each profile that stand above the background and the noise;
+2. **link** them over time into tracks, so that "the bump at 14.30 nm in frame 10" and "the bump at 14.32 nm in frame 11" become one reflection;
+3. **name** each track after the closest peak in **Expected peaks…**.
+
+Excluded frames (and blank frames) are left out before any of this. The two detectors differ in how they find and link the peaks.
+
+### Multiscale: from the long average down to single frames
+
+A weak reflection can be lost in the noise of one frame and still be clear in the average of many frames. Multiscale makes use of this:
+
+1. It averages neighbouring frames at several levels. Level 1 is single frames, then 2, 4, 8, … frames (with **Scale ratio** 2), and at the top the average of the whole recording.
+2. In the **average of the whole recording** it keeps only the clear peaks (SNR at least 3). These are the **anchors**: each anchor is one reflection that is surely there. With **Seed anchors at expected peaks**, it also looks at the expected positions, even where nothing shows in the overall average.
+3. It then works **down the levels**. At each level a peak is accepted only if it lies close to a peak accepted one level up and close to its anchor (within the **corridor half-width**, 4 px). The SNR it needs goes down step by step, to 1.1 in single frames. A weak peak can be accepted at short averages because the levels above have already shown where to look.
+4. For each anchor, the **resolution scale** is the shortest average at which the peak is found in at least half the frames. Its track in `tracks.csv` is read at that scale.
+
+*Good at:* weak peaks, steady recordings, and results that are easy to trace back.
+*Less good at:* peaks that move far, split in two or appear late. A peak has to stay inside its corridor, and it has to be visible in the long average (or be an expected peak) to be found at all.
+
+The **Grouping scale** in the viewer shows the multiscale tracks at the level you choose.
+
+### U-Net: a trained neural network reads the picture
+
+A U-Net is a kind of neural network that looks at an image and marks, pixel by pixel, what it was trained to find. This one was trained to find meridional peaks in kymographs.
+
+1. The kymograph is prepared the same way as in training: log intensity, background removed, noise scaled to the same level.
+2. The network looks at the **whole kymograph at once**. Like a person reading it by eye, it uses the neighbouring frames and positions as well as the point itself. It gives every pixel a **score from 0 to 1** for how sure it is that a peak is there.
+3. In each frame, every local maximum of the score above the **score threshold** (0.4) counts as a peak.
+4. Peaks in neighbouring frames are **linked** into tracks, each to its best partner within the **max step** (10 px). A track may skip up to 10 frames where the peak is missing. Tracks found in fewer than 20 frames are dropped.
+5. Peak **heights** are read from the background-subtracted profile at each peak's position. The network gives positions only.
+
+Tracks that match no expected peak are kept as **X1, X2, …** (shown with **Show unmatched tracks**). Pieces of one reflection that never share a frame may share a name.
+
+*Good at:* peaks that move, appear or disappear, and positions in single frames with no averaging. It is faster with a graphics card.
+*Less good at:* very faint peaks, and patterns that look unlike what it was trained on. Its score is not an SNR. If it misses peaks you can see, lower the threshold; if it finds false ones, raise it.
+
+### Which one to use
+
+| Your data | Try |
+|---|---|
+| Not sure | **U-Net** (the default), then check the tracks against the kymograph |
+| Weak peaks, little movement | **Multiscale** |
+| Peaks that shift a lot, appear or disappear | **U-Net** |
+| Short recording (< ~40 frames) | **Multiscale**, or U-Net with a lower **Min detected frames** |
+
+Each detector saves its results in its own folder (`multiscale_w<W>/`, `unet_w<W>/`), so running one does not overwrite the other.
 
 ## Settings windows
 
@@ -47,11 +102,11 @@ A tolerance never reaches past the midpoint between two neighbouring peaks.
 
 ### Calibration…
 
-Shows the profile used to find M3. The red dashed line is the M3 in use; the grey dotted line is the one found automatically.
+Shows the profile used to find M3, one plot per recording (with several recordings the plots scroll). The red dashed line is the M3 in use; the grey dotted line is the one found automatically.
 
 | Control | Meaning |
 |---|---|
-| Frame | Image to show (here the first is 1) |
+| Frame | Image to show (default is 1) |
 | Plot click / px box | Put M3 where you want it. Turn off the plot's zoom and pan before clicking |
 | Auto | Use the automatic M3 of the frame shown. On frame 1 this returns to automatic calibration; on any other frame it counts as set by hand |
 
@@ -64,7 +119,7 @@ An M3 set by hand is kept in later runs, unless you change the strip width.
 | Background | Convex hull | **Convex hull**: a line stretched under the profile. **Fit**: a smooth curve fitted to the profile |
 | Component 2 (Fit only) | Lorentzian | Shape of the second part of the curve: Lorentzian, power law or stretched exponential |
 | Oversubtraction penalty (Fit only) | 10 | Higher = the curve is kept more strictly below the data |
-| Smoothing before estimating (px) | 1 | The background is found on a copy of the profile smoothed this much; 1 = off. It is then subtracted from the profile as smoothed by **Profile smoothing** (Parameters), by default the raw profile |
+| Smoothing before estimating (px) | 10 | The background is found on a copy of the profile smoothed this much; 1 = off. It is then subtracted from the profile as smoothed by **Profile smoothing** (Parameters), by default the raw profile |
 | Computed from | Each grouped projection | **Each grouped projection**: the background may change with time. **The averaged profile**: one background for the whole recording |
 
 ### Normalization…
@@ -161,7 +216,7 @@ Type frames and ranges such as `0-1, 40-60`. Frames are **numbered from 0**. The
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Default tolerance (% of d) | 1.0 | Used where **Expected peaks…** has no value of its own |
+| Default tolerance (% of d) | 1.25 | Used where **Expected peaks…** has no value of its own |
 | Min frames of a labelled track | 5 | Shorter tracks are not named |
 
 **Gaussian peak fitting** (the viewer only; changes take effect at the next redraw)
@@ -174,26 +229,26 @@ Type frames and ranges such as `0-1, 40-60`. Frames are **numbered from 0**. The
 
 ## The plots
 
-From top to bottom: force and length, kymographs, peak positions, peak heights, Gaussian peak fitting, background. Each recording has its own colour. Beside the positions, heights and background are **projections**: the intensity profile at the selected time. The dotted line on a multiscale projection is the strength a peak needs.
+From top to bottom: force and length, kymographs, peak positions, peak heights, Gaussian peak fitting, background. Click a section's title to collapse a section. Each recording has its own colour. Beside the positions, heights and background are **projections** (right hand side): the intensity profile at the selected time. The dotted line on a multiscale projection is the strength a peak needs.
 
-Time starts at the trigger, or at the first frame without a `.ddf`. The frame time is read from the `*_master.h5` file next to the image folder; without one, **5 ms is assumed**.
+Time starts at the trigger (or at the first frame without a `.ddf`). The frame time is read from the `*_master.h5` file next to the image folder; without one, **5 ms is assumed**.
 
 | Control | Meaning |
 |---|---|
 | time | Moves all plots to that time. `<` `>` step one group, `<<` `>>` two. Each slider lies under the time axes, which line up in all plots |
 | Peaks | Show only these, e.g. `M3, Tn`. The start of a name is enough; M1 does not include M10. Capitals matter. Repeated, with **Show unmatched tracks**, at the top right of the tracks and heights sections |
-| Grouping scale | Frames averaged in the kymographs, projections and background. With multiscale it also selects which tracks are shown; U-Net and max-flow tracks stay per frame. The same setting is repeated at the top right of the positions, heights and background sections |
+| Grouping scale | Frames averaged in the kymographs, projections and background. With multiscale it also selects which tracks are shown; U-Net and max-flow tracks stay per frame. The same setting is repeated at the top right of the positions, heights and background sections. The last choice is remembered for the next session |
 | Show unmatched tracks | U-Net and max-flow: show the peaks without a name (X1, X2, …, dashed) |
 | Kymograph intensity | Scale (log or counts) and contrast: **min** is white, **max** is black. **Auto** resets |
 | Range | Part of the d (nm) or px axis to show. **Apply range** sets it, **Show whole** resets |
-| projections x | Scale (log or linear) and limits of the projections. **Apply** sets, **Auto** fits |
+| projections x | Scale (linear by default, or log) and limits of the projections. **Apply** sets, **Auto** fits |
 | Smooth peak heights | Smooths the height lines over time; default 10 frames, 1 = off |
 | Smooth background | Same, for the background lines |
 | Show (Gaussian peak fitting) | Integrated intensity, width (FWHM) or height of the fitted peaks over time |
 | Smooth fitted values | Smooths the fitted lines over time; default 10 frames, 1 = off |
 | Time panel y (Gaussian peak fitting) | Scale (auto: log for intensity and height, linear for width) and limits of the left panel, e.g. to hide a failed fit's extreme values. **Apply** sets, **Auto** fits again; changing the scale or what is shown fits again too |
 
-**Gaussian peak fitting: integrated intensity, width, height.** Every tracked peak in each frame (at the grouping scale) is fitted with a Gaussian on a straight background line. The background is **fixed for the whole sequence**, so a change in the background does not change the fitted values: it is found once, on the average of the resting frames (default 2-20). That average gives the curved background (hull or fit, as set in **Background…**), which is subtracted from every frame, and, for each group of peaks, the straight line under them. Groups and fit windows are set from each track's median position; tracks within 4 % of each other in d share one line and are fitted together. In each frame only the Gaussians of the peaks found there are fitted. Width is the FWHM in nm⁻¹; integrated intensity is the area of the Gaussian in I·nm⁻¹; height is measured from the line. The projections show each fit: the line dashed, the sum of the Gaussians dark, each Gaussian faint. The measured value is marked: a horizontal bar (height), a vertical bar at half height (width) or a filled area (integrated intensity). Fitting takes a few seconds per recording the first time a grouping is shown; it is not repeated after that.
+**Gaussian peak fitting: integrated intensity, width, height.** Every tracked peak in each frame (at the grouping scale) is fitted with a Gaussian on a straight background line, which is kept at or above 0 at both ends of the window (the profile is already background-subtracted). The background is **fixed for the whole sequence**, so a change in the background does not change the fitted values: it is found once, on the average of the resting frames (default 2-20). That average gives the curved background (hull or fit, as set in **Background…**), which is subtracted from every frame, and, for each group of peaks, the straight line under them. Groups and fit windows are set from each track's median position; tracks within 4 % of each other in d share one line and are fitted together. In each frame only the Gaussians of the peaks found there are fitted. Width is the FWHM in nm⁻¹; integrated intensity is the area of the Gaussian in I·nm⁻¹; height is measured from the line. The projections show each fit: the line dashed, the sum of the Gaussians dark, each Gaussian faint. The measured value is marked: a horizontal bar (height), a vertical bar at half height (width) or a filled area (integrated intensity). Fitting takes a few seconds per recording the first time a grouping is shown; it is not repeated after that.
 
 Smoothing changes the plotted lines only, not the saved data. The **Background intensity** section has its own range (default 3–80 nm), which also sets where the background area is measured.
 
