@@ -1,10 +1,12 @@
 """The viewer's controls.  Rows that appear under several panels are linked copies, made by one object."""
+from contextlib import contextmanager
+
 import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import QObject, QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider, QSpinBox, QStyle,
-                               QStyleOptionSlider, QToolButton, QWidget)
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                               QSlider, QSpinBox, QStyle, QStyleOptionSlider, QToolButton, QVBoxLayout, QWidget)
 
 HANDLE = 10  # slider handle width (px)
 SLIDER_STYLE = """
@@ -14,6 +16,27 @@ QSlider::sub-page:horizontal { height: 4px; background: #8ab4f8; border-radius: 
 QSlider::handle:horizontal { width: %dpx; margin: -4px 0; border-radius: 5px; background: #1a73e8; }
 """ % HANDLE
 STEPS = (("<<", -2), ("<", -1), (">", 1), (">>", 2))  # button, groups moved
+
+
+@contextmanager
+def busy(parent, text):
+    """A small window showing ``text`` (and a busy cursor) while the block runs."""
+    window = QDialog(parent, Qt.Dialog | Qt.CustomizeWindowHint | Qt.WindowTitleHint)
+    window.setWindowTitle("Please wait")
+    window.setModal(True)
+    label = QLabel(text)
+    label.setMargin(16)
+    QVBoxLayout(window).addWidget(label)
+    window.show()
+    QApplication.setOverrideCursor(Qt.WaitCursor)
+    for _ in range(3):  # let the window paint before the work blocks the event loop
+        QApplication.processEvents()
+    try:
+        yield
+    finally:
+        QApplication.restoreOverrideCursor()
+        window.close()
+        window.deleteLater()
 
 
 def canvas(height, constrained=True):

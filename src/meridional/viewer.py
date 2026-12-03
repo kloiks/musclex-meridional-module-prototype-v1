@@ -6,8 +6,8 @@ from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QToolButton,
                                QVBoxLayout, QWidget)
 
-from .controls import (ContrastRow, GroupingBoxes, RangeRows, SmoothingRow, TimeSliders, canvas, make_button,
-                       make_combo, make_edit, make_row, number)
+from .controls import (ContrastRow, GroupingBoxes, RangeRows, SmoothingRow, TimeSliders, busy, canvas,
+                       make_button, make_combo, make_edit, make_row, number)
 from .plots import (GAUSS_MODES, TIME_ROOM, GaussProjection, Projection, broken, d_ticks, panel_row, smooth_series,
                     style_time_axis, time_axes, time_line, time_span)
 from .normalization import find_beamlog, plan
@@ -67,7 +67,7 @@ class Viewer(QWidget):
         self.peaks_edit = self.new_peaks_edit()
         self.scales = GroupingBoxes("Frames averaged (sliding mean) in the kymographs, projections and background. "
                                     "U-Net and max-flow tracks and heights stay per frame.")
-        self.scales.changed.connect(self.redraw)
+        self.scales.changed.connect(self.regroup)
         self.scales.changed.connect(lambda: save_params({"grouping": self.grouping()}))  # kept for the next run
         self.scale_box = self.scales.new_box()  # the one above the kymographs; each section has a copy
         self.unmatched_box = self.new_unmatched_box()
@@ -335,6 +335,12 @@ class Viewer(QWidget):
         return re.compile("|".join(patterns)) if patterns else None
 
     # ---------------------------------------------------------------- drawing
+
+    def regroup(self):
+        """Redraw at a new grouping scale, with a window saying so (it can take a while)."""
+        with busy(self, f"Recalculating at grouping scale {self.grouping()}:\n"
+                        "averaging frames, refitting peaks and redrawing all plots..."):
+            self.redraw()
 
     def redraw(self):
         """Everything, at the grouping scale."""
