@@ -69,3 +69,4 @@ meridian_w*_g*_traces.csv
 *.log
 tmp/
 scratch/
+other/
