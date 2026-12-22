@@ -28,7 +28,7 @@ For each recording it:
    - **U-Net peak detection** finds peaks in single frames with a trained neural network. Faster with a graphics card, but works without one.
    - **Multiscale peak detection** averages frames to find weak peaks, then follows them down to shorter times.
 5. Wait for `done` in the log. The plots appear below it.
-6. Check M3 position for the nm to px conversion with **Calibration…**. If you change it, run again.
+6. Check the px to nm conversion with **Calibration…** (from M3, or from a calibrant ring). If you change it, run again.
 7. If you update any of parameters in the **Params** window, run again. 
 
 Steps that have not changed are skipped when you run again (loaded from cache).
@@ -103,15 +103,46 @@ A tolerance never reaches past the midpoint between two neighbouring peaks.
 
 ### Calibration…
 
-Shows the profile used to find M3, one plot per recording (with several recordings the plots scroll). The red dashed line is the M3 in use; the grey dotted line is the one found automatically.
+The px to nm conversion can come from two sources:
+
+- **M3** (default): M3 in a few resting frames (default frames 1–5, averaged) is assumed to be at d = 14.34 nm. Its position is the centre of a Gaussian fitted to the M3 peak, to a fraction of a pixel. M3 moves when the muscle is activated or stretched, so this is only right if those frames are at rest. In the active recordings checked so far even frame 0 is not at rest; use the calibrant for those.
+- **Calibrant**: the first ring of a calibrant (silver behenate, d = 5.83803 nm) in a separate calibrant image. It does not depend on the muscle. It is the same calibration as MuscleX's: scale = d × ring radius.
+
+**Calibrate from** in **Parameters…** sets the source for every recording. In this window you can choose it per recording. Each recording has one row:
 
 | Control | Meaning |
 |---|---|
-| Frame | Image to show (default is 1) |
-| Plot click / px box | Put M3 where you want it. Turn off the plot's zoom and pan before clicking |
-| Auto | Use the automatic M3 of the frame shown. On frame 1 this returns to automatic calibration; on any other frame it counts as set by hand |
+| M3 / Calibrant | Which conversion this recording uses |
+| px box, Auto | M3 position (see below) |
+| file name, **…** | Calibrant source: a calibrant image (Eiger `_master.h5`, `.tif`, …) or a MuscleX `calibration.info`. When none is chosen, the recording's MuscleX `settings/calibration.info` is used |
+| info | Both scales, where M3 should be according to the calibrant, the difference in %, and the d(M3) the calibrant gives |
 
-An M3 set by hand is kept in later runs, unless you change the strip width.
+**M3 projections** tab: the profile used to find M3, averaged over the chosen frames, one plot per recording (with several recordings the plots scroll). The red dashed line is the M3 in use, the grey dotted line is the one found by the chosen method, and the blue line is where the calibrant puts M3. The inset zooms in on M3: the profile points, the fit window (shaded) and, for the Gaussian, the fitted curve with its centre and width (σ).
+
+| Control | Meaning |
+|---|---|
+| M3: frames | Frames averaged, numbered from 0 (default 1-5; frame 0 is often only partly exposed). Blank frames and the frames to exclude are left out |
+| position from | `gaussian`: centre of a Gaussian fitted round the peak (default). `centroid`: intensity-weighted centre. `max`: brightest whole pixel (the old method). If the Gaussian fit fails, the centroid is used and the plot title says so |
+| window ± | Half-width of the centroid / Gaussian window round the peak (default 6 px) |
+| Plot click / px box | Put M3 where you want it (also in the inset). Turn off the plot's zoom and pan before clicking |
+| Auto | Use the position found on the averaged frames. With the frames, method and window from **Parameters…** this is the automatic calibration; with others it counts as set by hand |
+
+A split M3 (two sub-peaks a few px apart) gets one wide Gaussian through the middle of the pair, which is where the trackers place it. The brightest pixel jumps between the sub-peaks.
+
+The M3 profile is the kymograph's own column (the half of the meridian below the centre), so M3 is calibrated on the same radius scale the trackers use, and the tracked M3 reads 14.34 nm.
+
+**Calibrant image** tab: the calibrant image of the chosen recording, with the fitted ring (red), the points it was fitted to (cyan) and your clicked points (yellow).
+
+| Control | Meaning |
+|---|---|
+| Auto fit | Finds the beam centre and the first ring, then refines the ring on 180 rays from the centre, to a fraction of a pixel |
+| Pick points, Fit points | Click at least 5 points on the first ring (right-click removes the last), then fit. Each point moves to the ring maximum along its ray, as in MuscleX. Use this if Auto fit picks the wrong ring |
+| Apply to all | Give this calibrant result to every recording (one calibrant usually covers a whole session) |
+| Display max | Upper display limit, as a percentile of the log intensities |
+
+What you set here is saved as set by hand and is kept in later runs, whatever **Calibrate from** says. An M3 set by hand stops being used if you change the strip width.
+
+The calibrant ring is broad, about 24 px FWHM for the first order, with a sharp outer peak and an inner shoulder. That shape suggests calibrant at slightly different distances from the detector. The fit follows the sharp peak, as MuscleX does.
 
 ### Background…
 
@@ -148,13 +179,24 @@ Needs a finished run (the recordings in the viewer). It changes what the viewer 
 
 Type frames and ranges such as `0-1, 40-60`. Frames are **numbered from 0**. The list starts with the blank frames found; **Auto** goes back to them. An empty list you typed excludes nothing.
 
+**Calibration (px → nm⁻¹)**
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Calibrate from | m3 | `m3`: M3 in the resting frames below. `calibrant`: a calibrant ring (falls back to M3, with a note in the log, if no calibrant is found) |
+| M3 search from radius (px) | 250 | Look for M3 only beyond this radius |
+| M3 spacing (nm) | 14.34 | Known d of M3 |
+| M3: frames averaged (resting) | 1-5 | Frames whose mean profile is used, numbered from 0 |
+| M3 position from | gaussian | `gaussian`, `centroid` or `max` (see **Calibration…**) |
+| M3: centroid / Gaussian window ± (px) | 6 | Half-width of the window round the peak |
+| Calibrant image or calibration.info | empty | Calibrant for every recording. Empty: each recording's MuscleX `settings/calibration.info` (searched in the qf folder, the recording folder and the folder above) |
+| Calibrant ring spacing (nm) | 5.83803 | d of the calibrant's first ring (silver behenate). A `calibration.info` brings its own value |
+
 **Kymograph**
 
 | Setting | Default | Meaning |
 |---|---|---|
 | Meridional strip width (px) | 20 | Width of the strip summed in each image |
-| M3 search from radius (px) | 250 | Look for M3 only beyond this radius |
-| M3 spacing (nm) | 14.34 | Known d of M3 |
 | Force figure: range from / to (px) | 0 / 1200 | Part of the kymograph drawn in the saved force figure |
 | Force figure: display px per position row | 1.4 | Higher = taller force figure |
 
@@ -218,7 +260,7 @@ Type frames and ranges such as `0-1, 40-60`. Frames are **numbered from 0**. The
 | Flat background fixed at 0 | off | On: no line is fitted under the peaks; the Gaussians stand on 0 (the curved background is still subtracted), and Max flat background and Flat background line from are not used |
 | Widths fixed from resting frames: all clusters | off | On: each peak's width is fitted once, on the resting average (with its group, as for the flat line), and held at that value in every frame and at every grouping; only heights, centres and (if per frame) the flat line are fitted. A width change over time then shows up as a change of height and intensity. A group whose resting fit fails keeps free widths. When on, the three settings below are implied (greyed out) |
 | Widths fixed from resting frames: M2 / M3 / M6 cluster | off | The same, but only for the group that holds the peak named M2, M3 or M6 (each has its own checkbox). The group is the whole chain within **Fit together within**, so at 6 % the M2 group also holds C22 and the M6 group can reach to M7 and beyond; lower that setting to fix fewer peaks. Does nothing in a recording where no track is named so |
-| One shared width per cluster, fitted per frame: all clusters | off | On: the peaks of each group share one width, fitted again in every frame (each group has its own). Fewer parameters, so overlapping peaks are steadier, but a peak that is really wider or narrower than its neighbours biases their intensities. With a width fixed from resting frames (above) for the same group, the shared width is fitted once, on the resting average, and held in every frame: one width per group, the same in all frames. When on, the three settings below are implied (greyed out) |
+| One shared width per cluster, fitted per frame: all clusters | on | On: the peaks of each group share one width, fitted again in every frame (each group has its own). Fewer parameters, so overlapping peaks are steadier, but a peak that is really wider or narrower than its neighbours biases their intensities. With a width fixed from resting frames (above) for the same group, the shared width is fitted once, on the resting average, and held in every frame: one width per group, the same in all frames. When on, the three settings below are implied (greyed out) |
 | One shared width per cluster, fitted per frame: M2 / M3 / M6 cluster | off | The same, only for the group holding the peak named M2, M3 or M6 (a group of one peak is unchanged) |
 
 ## The plots
@@ -252,7 +294,7 @@ Smoothing changes the plotted lines only, not the saved data. The **Background i
 
 | File | Content |
 |---|---|
-| `calibration.json`, `calibration_projection.png` | M3 calibration. The picture is not updated when M3 is set by hand |
+| `calibration.json`, `calibration_projection.png` | Calibration (`method`: `m3` or `calibrant`; for M3 also the frames and method used). The picture shows the averaged M3 profile; it is not updated when M3 is set by hand |
 | `meridian_w<W>_g1.npy`, `.json`, `_log.png` | Kymograph: data, details, picture |
 | `meridian_w<W>_g1_force.png`, `.json`, `_events.csv`, `_traces.csv` | With a `.ddf`: figure, its settings, event times, force and length per sample |
 | `multiscale_w<W>/` or `unet_w<W>/` | `tracks.csv` (peak positions and heights), `labels.csv` (names), `run.json` (settings used), `.npz` (data for the plots) |
@@ -264,7 +306,7 @@ Smoothing changes the plotted lines only, not the saved data. The **Background i
 
 | Problem | Try |
 |---|---|
-| All d values are off, or few peaks are named | Check M3 in **Calibration…** |
+| All d values are off, or few peaks are named | Check M3 in **Calibration…**, or compare it with the calibrant there |
 | Right peak, wrong or no name | Edit d or the tolerance in **Expected peaks…** |
 | Too few peaks | Lower the score threshold (U-Net) or the SNR values (multiscale) |
 | Too many false peaks | Raise them |
@@ -273,7 +315,7 @@ Smoothing changes the plotted lines only, not the saved data. The **Background i
 
 ## CLI commands
 
-Run these from the project folder after `pip install -e .`. Add `--help` to any script except the GUI to see its options. Each step also has a command: `meridional-calibrate`, `meridional-kymograph`, `meridional-force`, `meridional-multiscale` and `meridional-unet`.
+Run these from the project folder after `pip install -e .`. Add `--help` to any script except the GUI to see its options. Each step also has a command: `meridional-calibrate`, `meridional-calibrate-ring`, `meridional-kymograph`, `meridional-force`, `meridional-multiscale` and `meridional-unet`.
 
 **Install and start the app**
 
@@ -285,8 +327,11 @@ meridional-gui            # or: python -m meridional
 **Run the steps one by one** (replace the example paths)
 
 ```sh
-# 1. Calibrate on the first image
-python -m meridional.calibrate_m3 qf_results/frame_00001_folded_compressed.tif --gap 20 --rmin 250 -o cal.json --debug
+# 1. Calibrate on M3 in frames 1-5 (Gaussian centre)
+python -m meridional.calibrate_m3 qf_results --frames 1-5 --method gaussian -o cal.json --debug
+
+#    or from a calibrant image (or a MuscleX calibration.info)
+python -m meridional.calibrate_ring WT4_CalibrationTrue_0067_master.h5 -o cal.json --debug
 
 # 2. Build the kymograph
 python -m meridional.kymograph qf_results --width 20 --calibration cal.json --out-dir qf_results/kymo
@@ -303,8 +348,15 @@ python -m meridional.unet qf_results/kymo/meridian_w20_g1.npy --peaks config/exp
 |---|---|---|
 | `calibrate_m3.py` | `--gap` | Strip width in px (default 20; use the same as `--width`) |
 | | `--rmin` | Look for M3 beyond this radius (default 250) |
+| | `--frames` | With a qf folder instead of one image: frames to average (default 1-5) |
+| | `--method` | `gaussian`, `centroid` or `max` (default: `gaussian` for a folder, `max` for one image) |
+| | `--window` | Half-width of the centroid / Gaussian window (default 6 px) |
 | | `-o` | Output file (default `<image>_calibration.json`) |
 | | `--debug` | Also save a picture |
+| `calibrate_ring.py` | `--d` | Calibrant ring d-spacing in nm (default 5.83803, silver behenate) |
+| | `--points X,Y …` | At least 5 points on the first ring, instead of the automatic search |
+| | `-o` | Output file (default: only printed) |
+| | `--debug` | Also save a picture of the fit |
 | `kymograph.py` | `--width` | Strip width in px (default 20) |
 | | `--calibration` | File from step 1. Needed for d values and peak names |
 | | `--out-dir` | Output folder (default `<qf folder>/kymo`) |

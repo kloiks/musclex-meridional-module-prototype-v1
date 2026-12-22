@@ -3,7 +3,9 @@
   "width": 20,
   "n_source_frames": 80,
   "pos_start": 0,
+  "row0_radius": 0.5,
   "first_frame": "WT4_RigA_LoPassive2_0071_master_00001_folded_compressed.tif",
   "last_frame": "WT4_RigA_LoPassive2_0071_master_00080_folded_compressed.tif",
+  "frames_hash": "b6f13124776dd31da591b338df2d978305d1befe91a79b75261ab147a9fba562",
   "inv_nm_per_pixel": 0.0002563787021084584
 }

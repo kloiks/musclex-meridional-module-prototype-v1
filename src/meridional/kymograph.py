@@ -42,23 +42,43 @@ def recording_name(qf_folder):
     return os.path.basename(os.path.dirname(os.path.abspath(qf_folder)))
 
 
+def row0_radius(height):
+    """True radius of row cy = height // 2, the kymograph's first row: a folded image is symmetric about
+    its middle, (height - 1) / 2, so 0.5 px for an even height (between rows cy - 1 and cy), 0 for odd."""
+    return height // 2 - (height - 1) / 2
+
+
+def radii(n, row0=0.5):
+    """True radius (px from the centre) of the first ``n`` kymograph rows, row cy at ``row0``."""
+    return np.arange(n) + row0
+
+
+def strip_profile(img, width):
+    """The meridian strip of a folded image summed across: rows cy, cy+1, ... (one half of the axial
+    axis), the kymograph's column for that image.  Row cy + k is at index k, radius radii(n)[k]."""
+    cy, cx = img.shape[0] // 2, img.shape[1] // 2
+    return img[cy:, cx - width // 2:cx - width // 2 + width].sum(axis=1)
+
+
 def build_kymograph(frames, width):
     """(kymo, pos): meridian strip sums, positive half of the axial axis."""
-    cols = []
+    cols, row0 = [], 0.5
     for f in frames:
         img = np.asarray(Image.open(f), dtype=float)
-        cy, cx = img.shape[0] // 2, img.shape[1] // 2
-        cols.append(img[cy:, cx - width // 2:cx - width // 2 + width].sum(axis=1))
+        cols.append(strip_profile(img, width))
+        row0 = row0_radius(img.shape[0])
     kymo = np.column_stack(cols)
-    return kymo, np.arange(kymo.shape[0])
+    return kymo, radii(kymo.shape[0], row0)
 
 
 def load_kymograph(npy):
-    """(kymo, pos, sidecar dict) of a saved kymograph."""
+    """(kymo, pos, sidecar dict) of a saved kymograph; pos = true radius of each row: "row0_radius" (0.5 if
+    the sidecar predates it: the folded images have an even height) plus the row's index ("pos_start" =
+    the first row's index from the centre row, 0)."""
     kymo = np.load(npy)
     with open(os.path.splitext(npy)[0] + ".json") as f:
         meta = json.load(f)
-    return kymo, np.arange(kymo.shape[0]) + meta.get("pos_start", 0), meta
+    return kymo, radii(kymo.shape[0], meta.get("row0_radius", 0.5)) + meta.get("pos_start", 0), meta
 
 
 def plot_kymograph(kymo, pos, title, out_png, inv_nm_per_pixel=None):
@@ -111,7 +131,8 @@ def make_kymograph(qf_folder, out_dir, width, inv_nm_per_pixel=None):
         "source": os.path.abspath(qf_folder),
         "width": width,
         "n_source_frames": len(frames),
-        "pos_start": int(pos[0]),
+        "pos_start": 0,
+        "row0_radius": row0_radius(Image.open(frames[0]).size[1]),  # PIL size = (width, height)
         "first_frame": os.path.basename(frames[0]),
         "last_frame": os.path.basename(frames[-1]),
         "frames_hash": frames_hash,

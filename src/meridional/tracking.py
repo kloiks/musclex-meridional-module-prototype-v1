@@ -10,7 +10,7 @@ from . import cache
 from .frames import excluded_mask, parse_frames
 from .kymograph import load_kymograph
 
-VERSION = 2  # raise when the tracking changes, so saved runs are made again
+VERSION = 3  # raise when the tracking changes, so saved runs are made again (3: rows at true radius, +0.5 px)
 
 
 @dataclass

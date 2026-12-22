@@ -3,5 +3,6 @@ scipy
 pillow
 matplotlib
 h5py
+hdf5plugin
 PySide6
 torch

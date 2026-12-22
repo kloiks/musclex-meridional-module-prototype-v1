@@ -13,7 +13,7 @@ meridional-gui            # or: python -m meridional
 
 ## What it does
 
-- **M3 calibration**: converts radius in px to d-spacing in nm
+- **Calibration**: converts radius in px to d-spacing in nm, from M3 or from a calibrant ring (silver behenate image or MuscleX `calibration.info`)
 - **Kymograph**: one meridional profile per frame
 - **Force alignment** (optional): reads a `.ddf` and lines frame 0 up with the first trigger
 - **Peak tracking**, three methods:
@@ -31,12 +31,12 @@ meridional-gui            # or: python -m meridional
 - Settings, stored in `config/`:
   - **Expected peaks…**: peak names and d-spacings
   - **Parameters…**: strip width, tracker settings, frames to exclude
-  - **Calibration…**: set the M3 radius by hand for each recording
+  - **Calibration…**: per recording, M3 or calibrant (auto fit or clicked points), with the two compared
 - Viewer: grouping scale, smoothing, background section, unmatched tracks on/off
 
 ## Outputs (per folder)
 
-- `calibration.json`: M3 calibration
+- `calibration.json`: calibration (M3 or calibrant)
 - `meridian_w<W>_g1.npy/.json`: kymograph
 - `meridian_w<W>_g1_force.png`, `_events.csv`, `_traces.csv`: force (only with a `.ddf`)
 - `multiscale_w<W>/`, `unet_w<W>/`, `maxflow_w<W>/`: `tracks.csv`, `labels.csv`, `run.json`
@@ -46,7 +46,8 @@ meridional-gui            # or: python -m meridional
 Each step also runs on its own (`--help` lists the options):
 
 ```sh
-python -m meridional.calibrate_m3 frame_00001.tif --gap 20 --rmin 250 --debug
+python -m meridional.calibrate_m3 qf_results --frames 1-5 --method gaussian -o cal.json
+python -m meridional.calibrate_ring AgBe_master.h5 -o cal.json --debug   # or from a calibrant
 python -m meridional.kymograph qf_results --width 20 --calibration cal.json
 python -m meridional.kymo_force qf_results/kymo/meridian_w20_g1.npy run.ddf
 python -m meridional.multiscale qf_results/kymo/meridian_w20_g1.npy --peaks config/expected_peaks.csv
@@ -67,7 +68,7 @@ python tests/test_outputs.py --update   # accept current outputs as the new refe
 
 - `src/meridional/`: all code
   - `kymo_gui.py`, `dialogs.py`, `viewer.py`, `controls.py`, `plots.py`, `recording.py`: GUI
-  - `calibrate_m3.py`, `kymograph.py`: calibration and kymographs
+  - `calibrate_m3.py`, `calibrate_ring.py`, `kymograph.py`: calibration (M3, calibrant) and kymographs
   - `ddf.py`, `kymo_force.py`: force data
   - `multiscale.py`, `unet.py`, `maxflow.py`, `tracking.py`: trackers
   - `normalization.py`, `background.py`, `labels.py`, `frames.py`, `cache.py`, `params.py`: shared helpers

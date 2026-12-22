@@ -14,6 +14,7 @@ dependencies = [
     "pillow",
     "matplotlib",
     "h5py",
+    "hdf5plugin",
     "PySide6",
     "torch",
 ]
@@ -21,6 +22,7 @@ dependencies = [
 [project.scripts]
 meridional-gui = "meridional.kymo_gui:main"
 meridional-calibrate = "meridional.calibrate_m3:main"
+meridional-calibrate-ring = "meridional.calibrate_ring:main"
 meridional-kymograph = "meridional.kymograph:main"
 meridional-force = "meridional.kymo_force:main"
 meridional-multiscale = "meridional.multiscale:main"

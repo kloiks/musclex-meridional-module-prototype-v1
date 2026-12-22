@@ -11,10 +11,8 @@
   "bg_neg_weight": 10.0,
   "smooth_b": 1,
   "smooth_p": 1,
-  "detector": "unet",
-  "model": "new_w61.pt",
-  "model_sha256": "3614577c6cd28284869fb05ea11ce092870b3ed9f25a3310242585b71c0a2874",
-  "kymo": "/tmp/claude-1002/-media-Data-2-irina-Projects-musclex-meridional-module-prototype-v1/5ce5279b-997d-4826-a9f9-def0dbfb6705/scratchpad/base/WT4_RigA_LoPassive1_0070/meridian_w20_g1.npy",
+  "version": 3,
+  "kymo": "/tmp/tmpsidbz1lb/meridian_w20_g1.npy",
   "kymo_sha256": "be6eeb8014529bfaa0fdce5a50dc4321a77814bc08b8dd40687ee6db01338f4c",
   "n_frames_source": 80,
   "inv_nm_per_pixel": 0.0002563787021084584,
@@ -40,5 +38,8 @@
     58,
     59,
     60
-  ]
+  ],
+  "detector": "unet",
+  "model": "new_w61.pt",
+  "model_sha256": "3614577c6cd28284869fb05ea11ce092870b3ed9f25a3310242585b71c0a2874"
 }

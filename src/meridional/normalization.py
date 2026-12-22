@@ -308,8 +308,9 @@ def plan(recs, logs, use_i0, method, frames_text, p):
             for r, f, u in zip(recs, factors, used):
                 w = f[np.searchsorted(r.frames, u)]
                 mer, eq = mean_profiles(r.npy, r.qf, u, w, need_eq=True)
-                m3 = cache.read_json(os.path.join(os.path.dirname(r.npy), "calibration.json")).get("n_m3_pixels")
-                seqs.append(Sequence(r.label, mer, eq, float(m3) if m3 else 1.0 / (14.34 * r.inv)))
+                cal = cache.read_json(os.path.join(os.path.dirname(r.npy), "calibration.json"))
+                m3 = cal.get("n_m3_pixels") or cal.get("predicted_m3_pixels")  # calibrant: where M3 should be
+                seqs.append(Sequence(r.label, mer, eq, float(m3) if m3 else 1.0 / (p["d_m3"] * r.inv)))
             between = between_scales(seqs, method, p)
             factors = [f * s for f, s in zip(factors, between.scales)]
         except Exception as e:  # shown in the dialog

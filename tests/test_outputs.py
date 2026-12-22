@@ -576,7 +576,8 @@ class TestScaleRatio(unittest.TestCase):
 
 
 class TestCalibrationDialog(unittest.TestCase):
-    """What Save writes after each way of setting M3 (auto M3: 60 px in frame 1, 70 px in frame 2)."""
+    """What Save writes after each way of setting M3 (M3 at 60 px in frame 0, 70 px in frame 1; the
+    parameters' default is frames 1-5, Gaussian centre, which here is frame 1 alone)."""
 
     def setUp(self):
         qt_app()
@@ -592,43 +593,52 @@ class TestCalibrationDialog(unittest.TestCase):
         self.job = Job(qf, "", os.path.join(self.tmp, "out"))
         self.path = os.path.join(self.job.out, "calibration.json")
 
-    def dialog(self, frame=1):
+    def dialog(self, frames=None, method=None):
         from meridional.dialogs import CalibrationDialog
         d = CalibrationDialog(None, [self.job], 20, 30, 14.34)
         self.addCleanup(delete_widget, d)
-        d.frame_box.setValue(frame)
+        if frames is not None:
+            d.frames_edit.setText(frames)
+        if method is not None:
+            d.m3_method_box.setCurrentText(method)
+        d.draw()
         return d, d.recs[0]
 
     def saved(self, d):
         d.save()
         with open(self.path) as f:
             cal = json.load(f)
-        return cal["n_m3_pixels"], cal["manual"], cal["set_on_frame"]
+        return round(cal["n_m3_pixels"], 2), cal["manual"], cal["set_on_frames"]
 
     def test_untouched_is_not_written(self):
-        self.dialog(frame=2)[0].save()
+        self.dialog(frames="0")[0].save()
         self.assertFalse(os.path.exists(self.path))
 
-    def test_typed_then_auto_on_frame_1(self):
+    def test_gaussian_fit_is_found_and_drawn(self):
+        d, r = self.dialog()
+        self.assertEqual(r["fit"]["method"], "gaussian")
+        self.assertAlmostEqual(r["auto"], 70.0, delta=0.05)
+        self.assertTrue(any(line.get_label().startswith("Gaussian") for line in r["zoom"].lines))
+
+    def test_auto_with_the_parameters_is_automatic_and_reused(self):
+        from meridional.calibrate_m3 import load_or_calibrate
+        d, r = self.dialog()
+        d.set_auto(r)
+        self.assertEqual(self.saved(d), (70.0, False, [1]))
+        cal, cached = load_or_calibrate(kymograph.find_frames(self.job.qf), self.job.out, 20, 30, 14.34)
+        self.assertTrue(cached)
+
+    def test_auto_with_other_frames_or_method_is_manual(self):
+        d, r = self.dialog(frames="0", method="max")
+        d.set_auto(r)
+        self.assertEqual(self.saved(d), (60.0, True, [0]))
+        d, r = self.dialog()  # opened again: shown as saved
+        self.assertEqual((round(r["box"].value(), 2), r["manual"]), (60.0, True))
+
+    def test_typing_is_manual(self):
         d, r = self.dialog()
         r["box"].setValue(65.0)
-        self.assertEqual(self.saved(d), (65.0, True, 1))
-        d, r = self.dialog()  # opened again: shown as saved, and Auto undoes it
-        self.assertEqual((r["box"].value(), r["manual"]), (65.0, True))
-        d.set_auto(r)
-        self.assertEqual(self.saved(d), (60.0, False, 1))
-
-    def test_auto_on_another_frame_is_manual(self):
-        d, r = self.dialog(frame=2)
-        d.set_auto(r)
-        d.frame_box.setValue(1)  # looking at another frame afterwards changes nothing
-        self.assertEqual(self.saved(d), (70.0, True, 2))
-
-    def test_typing_the_automatic_value_is_manual(self):
-        d, r = self.dialog()
-        r["box"].setValue(61.0)
-        r["box"].setValue(60.0)
-        self.assertEqual(self.saved(d), (60.0, True, 1))
+        self.assertEqual(self.saved(d), (65.0, True, [1]))
 
 
 class TestNormalization(unittest.TestCase):

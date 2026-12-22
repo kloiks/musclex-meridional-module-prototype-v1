@@ -5,7 +5,8 @@
 Each row: a quadrant-folded (qf_results) folder, an optional .ddf force file and
 an output folder (default <qf folder>/kymo); empty rows are skipped.  "Process" runs, per row, with the
 detector chosen in "Process patterns using" (U-Net by default):
-    1. M3 calibration on the first frame  -> calibration.json, calibration_projection.png
+    1. calibration (calibrate_ring.load_calibration): M3 on the mean of a few resting frames, or a calibrant ring
+       (image or MuscleX calibration.info)  -> calibration.json (M3: also calibration_projection.png)
     2. kymograph.make_kymograph           -> meridian_w<W>_g1.npy/.json/_log.png (one column per frame)
     3. kymo_force.kymo_force (if a .ddf)  -> ..._force.png/.json, _events.csv, _traces.csv
     4. the peak detection on the per-frame kymograph (tracks.csv, labels.csv named after
@@ -36,7 +37,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QGridLayout
 from . import maxflow  # noqa: F401  (its option is hidden below)
 from . import multiscale
 from . import unet
-from .calibrate_m3 import load_or_calibrate
+from .calibrate_ring import describe, load_calibration
 from .dialogs import BackgroundDialog, CalibrationDialog, ExpectedPeaksDialog, NormalizationDialog, ParametersDialog
 from .frames import load_excluded
 from .kymo_force import kymo_force
@@ -88,9 +89,8 @@ class Worker(QThread):
         """Calibration, kymograph, force figure and tracking; returns (kymograph .npy, tracking dir)."""
         p, width = self.params, self.params["width"]
         os.makedirs(job.out, exist_ok=True)
-        cal, cached = load_or_calibrate(find_frames(job.qf)[0], job.out, width, p["m3_rmin"], p["d_m3"])
-        self.log.emit(f"M3 at {cal['n_m3_pixels']:g} px, lambda_sdd = {cal['lambda_sdd']:.1f}"
-                      + (" (manual)" if cal.get("manual") else " (cached)" if cached else ""))
+        cal, how = load_calibration(job.qf, job.out, width, p)
+        self.log.emit(f"{describe(cal)}  [{how}]")
         npy, cached = make_kymograph(job.qf, job.out, width, cal["inv_nm_per_pixel"])
         self.log.emit(f"wrote {npy}" + (" (cached)" if cached else ""))
         if job.ddf:
@@ -271,8 +271,9 @@ class KymoWindow(QWidget):
     def open_calibration(self):
         jobs, p = self.selected_jobs(), load_params()
         if jobs:
-            self.attempt("Calibration", lambda: CalibrationDialog(self, jobs, p["width"], p["m3_rmin"],
-                                                                  p["d_m3"]).exec())
+            self.attempt("Calibration", lambda: CalibrationDialog(
+                self, jobs, p["width"], p["m3_rmin"], p["d_m3"], p["d_calibrant"], p["calibration"],
+                p["calibrant_file"], p["m3_frames"], p["m3_method"], p["m3_window"]).exec())
 
     def open_normalization(self):
         """Needs the recordings in the viewer (it normalises their kymographs and heights)."""
