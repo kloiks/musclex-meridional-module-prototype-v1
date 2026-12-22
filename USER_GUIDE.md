@@ -209,13 +209,17 @@ Type frames and ranges such as `0-1, 40-60`. Frames are **numbered from 0**. The
 |---|---|---|
 | Fit together within (% of d) | 6.0 | Tracks whose median d are closer than this, also in a chain, are fitted together on one flat background (C21 and C22 are 3.6 % apart) |
 | Window padding (% of d) | 3.0 | The fit window reaches this far beyond the outermost peaks of a group (at least 5 px) |
-| Resting frames (for a fixed background) | 2-20 | Frames (from 0) averaged to set the background, which is then the same in every frame. Excluded frames are skipped; if none is left, all frames are averaged. Not used when both settings below are per frame |
+| Resting frames (for a fixed background or widths) | 2-20 | Frames (from 0) averaged to set the background, which is then the same in every frame. Excluded frames are skipped; if none is left, all frames are averaged. Not used when both settings below are per frame |
 | Background curve (hull/fit) from | resting | resting: the curved background (hull or fit, as set in **Background…**) of the resting average is subtracted from every frame. per frame: each frame (or group, at the grouping scale) has its own |
 | Flat background line from | resting | resting: each group's flat line is fitted once, to the resting average, and kept in every frame. per frame: it is fitted with the Gaussians in every frame (within 0 and Max flat background). A line fitted per frame can trade intensity with a wide Gaussian; Max FWHM and Max flat background limit that |
 | Min FWHM (nm⁻¹, 0: none) | 0 | No fitted peak is narrower than this (never narrower than half a profile step) |
 | Max FWHM (nm⁻¹, 0: none) | 0.004 | No fitted peak is wider than this (never wider than its fit window), so a peak cannot spread into the low, wide background under it. Well-fitted peaks are mostly 0.0004–0.002 nm⁻¹ wide (M11 up to ~0.003); a value at the bound marks a doubtful fit |
 | Max flat background (× window median, 0: none) | 2.0 | The flat background line under each group of peaks is at most this many times the median of the profile (resting, or the frame's for a line per frame) in the group's fit window, so the line cannot rise into the peaks |
 | Flat background fixed at 0 | off | On: no line is fitted under the peaks; the Gaussians stand on 0 (the curved background is still subtracted), and Max flat background and Flat background line from are not used |
+| Widths fixed from resting frames: all clusters | off | On: each peak's width is fitted once, on the resting average (with its group, as for the flat line), and held at that value in every frame and at every grouping; only heights, centres and (if per frame) the flat line are fitted. A width change over time then shows up as a change of height and intensity. A group whose resting fit fails keeps free widths. When on, the three settings below are implied (greyed out) |
+| Widths fixed from resting frames: M2 / M3 / M6 cluster | off | The same, but only for the group that holds the peak named M2, M3 or M6 (each has its own checkbox). The group is the whole chain within **Fit together within**, so at 6 % the M2 group also holds C22 and the M6 group can reach to M7 and beyond; lower that setting to fix fewer peaks. Does nothing in a recording where no track is named so |
+| One shared width per cluster, fitted per frame: all clusters | off | On: the peaks of each group share one width, fitted again in every frame (each group has its own). Fewer parameters, so overlapping peaks are steadier, but a peak that is really wider or narrower than its neighbours biases their intensities. With a width fixed from resting frames (above) for the same group, the shared width is fitted once, on the resting average, and held in every frame: one width per group, the same in all frames. When on, the three settings below are implied (greyed out) |
+| One shared width per cluster, fitted per frame: M2 / M3 / M6 cluster | off | The same, only for the group holding the peak named M2, M3 or M6 (a group of one peak is unchanged) |
 
 ## The plots
 
@@ -252,7 +256,7 @@ Smoothing changes the plotted lines only, not the saved data. The **Background i
 | `meridian_w<W>_g1.npy`, `.json`, `_log.png` | Kymograph: data, details, picture |
 | `meridian_w<W>_g1_force.png`, `.json`, `_events.csv`, `_traces.csv` | With a `.ddf`: figure, its settings, event times, force and length per sample |
 | `multiscale_w<W>/` or `unet_w<W>/` | `tracks.csv` (peak positions and heights), `labels.csv` (names), `run.json` (settings used), `.npz` (data for the plots) |
-| `<tracker>_w<W>/gaussian_fits_s<s>.csv` | Gaussian fits at grouping `s`, one row per peak and frame: d, height, FWHM, area, the fixed background line (`bg_slope` always 0; `bg_line_fitted` = 0 where the resting fit failed and the line is at the mean of the window's ends), fit window. Written by the viewer; uses the current normalization |
+| `<tracker>_w<W>/gaussian_fits_s<s>.csv` | Gaussian fits at grouping `s`, one row per peak and frame: d, height, FWHM, area, the fixed background line (`bg_slope` always 0; `bg_line_fitted` = 0 where the resting fit failed and the line is at the mean of the window's ends), fit window, `fwhm_fixed` (1: the width is held at its resting fit), `fwhm_tied` (1: one width shared by the group, fitted per frame, or at rest when `fwhm_fixed` is 1 too). Written by the viewer; uses the current normalization |
 | `excluded_frames.json` | Frames to exclude, if you edited the list |
 | `equator_w<W>_g1.npy`, `.json` | Equatorial strip per frame, for **Normalization…** |
 

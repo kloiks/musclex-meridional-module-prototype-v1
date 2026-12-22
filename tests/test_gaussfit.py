@@ -12,7 +12,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
 
 import numpy as np
 
-from meridional.gaussfit import FWHM, ROOT_2PI, clusters, fit_cluster, fit_frame, plan_clusters, rest_lines
+from meridional.gaussfit import (FWHM, ROOT_2PI, clusters, fit_cluster, fit_frame, plan_clusters, rest_lines,
+                                 rest_widths)
 
 DQ = 0.000256                 # nm^-1 per px, as in the test recordings
 Q = np.arange(100, 1600) * DQ
@@ -201,6 +202,50 @@ class Fits(unittest.TestCase):
             self.assertTrue(fit.ok)
             self.assertEqual((fit.a, fit.b), (0.0, 0.0))
         self.check(fits[1], 0, 80.0, 0.002)
+
+    def test_fixed_widths(self):
+        """rest_widths fits the chosen clusters' widths at rest; fit_frame then keeps them exactly in
+        every frame (here a frame whose peaks are twice as wide), the other clusters' widths free."""
+        plan, lines, rest_q = setup()
+        m3 = next(j for j, cl in enumerate(plan) if 7 in cl.tracks)
+        widths = rest_widths(Q, profile(TRUTH), SIGMA, plan, rest_q, {m3})
+        self.assertEqual(set(widths), set(plan[m3].tracks))
+        for t, (_, _, fwhm) in zip((7, 8), TRUTH[:2]):
+            self.assertAlmostEqual(widths[t] * FWHM, fwhm, delta=0.15 * fwhm)
+        wide = [(h, d, 2 * f) for h, d, f in TRUTH]
+        fits, _ = fit_frame(Q, profile(wide, seed=3), SIGMA, rest_q, plan, lines, widths=widths)
+        for fit in fits:
+            self.assertTrue(fit.ok)
+            if fit.tracks == plan[m3].tracks:
+                self.assertEqual(list(fit.s), [widths[t] for t in fit.tracks])
+            else:
+                self.assertAlmostEqual(fit.fwhm[0], 0.004, delta=0.0006)  # M6: free, follows the frame
+        free, _ = fit_frame(Q, profile(wide, seed=3), SIGMA, rest_q, plan, lines)
+        held = next(f for f in fits if f.tracks == plan[m3].tracks)
+        self.assertGreater(next(f for f in free if f.tracks == held.tracks).fwhm[0], 1.5 * held.fwhm[0])
+
+    def test_tied_widths(self):
+        """tie: one sigma shared by a cluster's peaks, fitted per frame (between their true widths);
+        the other clusters' widths stay free, and a fixed width wins over the tie."""
+        plan, lines, rest_q = setup()
+        m3 = next(j for j, cl in enumerate(plan) if 7 in cl.tracks)
+        peaks = [(100.0, 14.34, 0.0012), (60.0, 14.05, 0.0018), (80.0, 7.17, 0.002)]
+        y = profile(peaks, seed=4)
+        fits, _ = fit_frame(Q, y, SIGMA, rest_q, plan, lines, tied={m3})
+        held = next(f for f in fits if f.tracks == plan[m3].tracks)
+        self.assertTrue(held.ok)
+        self.assertEqual(held.s[0], held.s[1])
+        self.assertTrue(0.0012 < held.fwhm[0] < 0.0018)
+        self.check(next(f for f in fits if f.tracks != plan[m3].tracks), 0, 80.0, 0.002)
+        free, _ = fit_frame(Q, y, SIGMA, rest_q, plan, lines)
+        self.assertNotAlmostEqual(*next(f for f in free if f.tracks == held.tracks).s, places=6)
+        fixed, _ = fit_frame(Q, y, SIGMA, rest_q, plan, lines, widths={7: 0.0005, 8: 0.0007}, tied={m3})
+        self.assertEqual(list(next(f for f in fixed if f.tracks == held.tracks).s), [0.0005, 0.0007])
+        # fixed and tied: one sigma fitted at rest, then the same in every frame
+        widths = rest_widths(Q, y, SIGMA, plan, rest_q, {m3}, tied={m3})
+        self.assertEqual(widths[7], widths[8])
+        both, _ = fit_frame(Q, profile(peaks, seed=5), SIGMA, rest_q, plan, lines, widths=widths, tied={m3})
+        self.assertEqual(list(next(f for f in both if f.tracks == held.tracks).s), [widths[7], widths[8]])
 
     def test_rest_fallback(self):
         """A resting profile that cannot be fitted gives the flat line at the window's ends' mean."""

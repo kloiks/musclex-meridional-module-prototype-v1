@@ -17,6 +17,12 @@ are weighted by the profile's local noise.  Each FWHM is kept within ``fwhm`` = 
 bound; never below half a profile step, never above the window's span), so that a peak cannot
 spread into the background under it.  Positions are q (nm^-1), so the FWHM is in nm^-1 and the
 area (A s sqrt(2 pi)) in I nm^-1.
+
+The widths can be fixed too: ``rest_widths`` fits the chosen clusters to the resting average once,
+and fit_frame then keeps each of their peaks' sigma at that value (``widths``) in every frame, so
+that only heights and centres (and a per-frame line) are fitted.  Or the widths of a cluster can be
+tied (``tie``): one sigma shared by all its peaks, fitted in each frame.  Both: the shared sigma is
+fitted once at rest (rest_widths with ``tied``) and kept in every frame.
 """
 import warnings
 from dataclasses import dataclass
@@ -182,20 +188,27 @@ def line_cap(y, bg_max):
     return max(bg_max * float(np.median(y)), 0.0) if y.size else 0.0
 
 
-def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=None, fwhm=None, bg_max=None):
+def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=None, fwhm=None, bg_max=None,
+                s_fixed=None, tie=False):
     """ClusterFit of the peaks at ``centres`` (ascending q) in the profile y(q) over the window
     [q_lo, q_hi].  ``line``: (a, b) of a fixed background line a + b (q - qc), or None to fit a flat
     one (b = 0, 0 <= a <= ``bg_max`` x the median of y in the window; see line_cap).
     ``init``: the params [a, b, (A, mu - qc, s) ...] of a previous fit (warm start), or None.
-    ``fwhm``: (lo, hi) bounds of each FWHM in q (0 or None: unbounded; see sigma_bounds)."""
+    ``fwhm``: (lo, hi) bounds of each FWHM in q (0 or None: unbounded; see sigma_bounds).
+    ``s_fixed``: per peak, a sigma kept as given (not fitted), or NaN: fitted; None: all fitted.
+    ``tie``: the fitted (not fixed) widths are one sigma, shared by those peaks."""
     centres = np.asarray(centres, dtype=float)
     inside = (q >= q_lo) & (q <= q_hi) & np.isfinite(y)
     n = len(centres)
     fixed = line is not None
+    s_fixed = np.full(n, np.nan) if s_fixed is None else np.asarray(s_fixed, dtype=float)
+    s_keep = np.isfinite(s_fixed)
+    free_s = 4 + 3 * np.flatnonzero(~s_keep)  # the fitted widths' indices in x
+    tied = free_s[1:] if tie and len(free_s) > 1 else free_s[:0]  # follow free_s[0]
     a0, b0 = line if fixed else (np.nan, 0.0)
     failed = ClusterFit(tuple(tracks), a0, b0, qc, q_lo, q_hi, centres.copy(),
                         np.full(n, np.nan), np.full(n, np.nan), False)
-    if inside.sum() < (0 if fixed else 1) + 3 * n + 3:  # more points than parameters
+    if inside.sum() < (0 if fixed else 1) + 3 * n - int(s_keep.sum()) - len(tied) + 3:  # more points than parameters
         return failed
     qw, yw = q[inside] - qc, y[inside]
     w = 1.0 / np.maximum(sigma[inside], 1e-12)
@@ -247,6 +260,9 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
     x0 = np.clip(x0, lo + inner, hi - inner)
     if fixed:  # as given: the bounds >= 0 are on a free line's end values, not on (a, b)
         x0[:2] = a0, b0
+    x0[4::3][s_keep] = s_fixed[s_keep]  # fixed widths: as given, not fitted
+    if len(tied):  # tied widths start at their mean
+        x0[free_s] = x0[free_s].mean()
 
     # Fitted in units of order 1 (q in profile steps from qc, y over its range) by MINPACK's
     # Levenberg-Marquardt, the bounds kept by a change of variables: A = p^2, mu, s and a free
@@ -255,16 +271,23 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
     scale = np.array([ys, ys / dq] + [ys, dq, dq] * n)  # parameter = scaled parameter * scale
     u, yu, wu = qw / dq, yw / ys, w * ys
     fitted = np.r_[[] if fixed else [0], 2:len(x0)].astype(int)  # a (free line) and the Gaussians'
+    fitted = fitted[~np.isin(fitted, 4 + 3 * np.flatnonzero(s_keep))]  # but not the fixed widths
+    fitted = fitted[~np.isin(fitted, tied)]  # nor the tied ones but the first
     to = Bounded(lo[fitted] / scale[fitted], hi[fitted] / scale[fitted])
     xs0 = x0 / scale
 
     def full(p):
         x = xs0.copy()
         x[fitted] = to.x(p)
+        if len(tied):
+            x[tied] = x[free_s[0]]
         return x
 
     def jac(p):
-        return jacobian(full(p), u, wu)[:, fitted] * to.dx(p)
+        j = jacobian(full(p), u, wu)
+        if len(tied):  # the shared sigma moves every tied width
+            j[:, free_s[0]] += j[:, tied].sum(axis=1)
+        return j[:, fitted] * to.dx(p)
 
     try:
         res = least_squares(lambda p: (model(full(p), u) - yu) * wu, to.p(xs0[fitted]),
@@ -273,6 +296,7 @@ def fit_cluster(q, y, sigma, tracks, centres, q_lo, q_hi, qc, init=None, line=No
         return failed
     x = full(res.x) * scale
     x[:2] = (a0, b0) if fixed else (min(x[0], a_max), 0.0)
+    x[4::3][s_keep] = s_fixed[s_keep]  # exactly as given (no scaling round trip)
     g = x[2:].reshape(-1, 3)
     return ClusterFit(tuple(tracks), float(x[0]), float(x[1]), qc, q_lo, q_hi, g[:, 1] + qc,
                       g[:, 0].copy(), g[:, 2].copy(), bool(res.success))
@@ -304,27 +328,50 @@ def rest_lines(q, flat, sigma, plan, rest_q, fwhm=None, bg_max=None, zero=False)
     return out
 
 
-def fit_frame(q, flat, sigma, peaks, plan, lines, prev=None, fwhm=None, bg_max=None):
+def rest_widths(q, flat, sigma, plan, rest_q, which, fwhm=None, bg_max=None, zero=False, tied=()):
+    """{track: sigma} of the peaks of the Clusters of ``plan`` whose indices are in ``which``,
+    fitted to the resting profile (``rest_q``: {track: q at rest}) on a free flat line (or on 0,
+    ``zero``).  The clusters in ``tied`` get one sigma for all their peaks.  A cluster whose resting
+    fit fails is left out: its widths stay free (or tied per frame)."""
+    out = {}
+    for j, cl in enumerate(plan):
+        if j not in which:
+            continue
+        order = sorted(cl.tracks, key=lambda t: rest_q[t])
+        fit = fit_cluster(q, flat, sigma, order, [rest_q[t] for t in order], cl.q_lo, cl.q_hi, cl.qc,
+                          line=(0.0, 0.0) if zero else None, fwhm=fwhm, bg_max=bg_max, tie=j in tied)
+        if fit.ok:
+            out.update((t, float(s)) for t, s in zip(fit.tracks, fit.s))
+    return out
+
+
+def fit_frame(q, flat, sigma, peaks, plan, lines, prev=None, fwhm=None, bg_max=None, widths=None, tied=()):
     """[ClusterFit] of one profile: per Cluster of ``plan``, the Gaussians of its tracks found here
     (``peaks``: {track: q}) on its line (``lines``: [(a, b, ...)] fixed, or None: a flat line fitted
     with them here, 0 <= a <= ``bg_max`` x the window's median).  ``prev``: {tracks: params}
-    of the previous frame (warm starts); ``fwhm``: (lo, hi) bounds of the FWHM.  Returns ([ClusterFit], {tracks: params} for the next frame)."""
+    of the previous frame (warm starts); ``fwhm``: (lo, hi) bounds of the FWHM; ``widths``: {track:
+    sigma} kept fixed (rest_widths), the other widths fitted; ``tied``: indices of the Clusters whose
+    fitted widths are one shared sigma.  Returns ([ClusterFit], {tracks: params} for the next frame)."""
     prev = prev or {}
+    widths = widths or {}
     out, nxt = [], {}
-    for cl, given in zip(plan, lines):
+    for j, (cl, given) in enumerate(zip(plan, lines)):
         line = None if given is None else tuple(given[:2])
         here = sorted((t for t in cl.tracks if t in peaks), key=lambda t: peaks[t])
         if not here:
             continue
         key, centres = tuple(here), [peaks[t] for t in here]
+        s_fixed = [widths.get(t, np.nan) for t in here]
         init = prev.get(key)
         if init is not None:  # centres from this frame
             init = init.copy()
             init[3::3] = np.asarray(centres) - cl.qc
-        fit = fit_cluster(q, flat, sigma, key, centres, cl.q_lo, cl.q_hi, cl.qc, init, line, fwhm, bg_max)
+        tie = j in tied
+        fit = fit_cluster(q, flat, sigma, key, centres, cl.q_lo, cl.q_hi, cl.qc, init, line, fwhm, bg_max, s_fixed,
+                          tie)
         if not fit.ok and init is not None:  # the warm start went astray: start afresh
             fit = fit_cluster(q, flat, sigma, key, centres, cl.q_lo, cl.q_hi, cl.qc, line=line, fwhm=fwhm,
-                              bg_max=bg_max)
+                              bg_max=bg_max, s_fixed=s_fixed, tie=tie)
         out.append(fit)
         if fit.ok:
             x = fit.params()

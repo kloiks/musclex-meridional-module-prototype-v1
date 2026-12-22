@@ -564,8 +564,7 @@ class Viewer(QWidget):
         for edit, v in zip((self.gauss_ylo, self.gauss_yhi), ax_g.get_ylim()):  # show the range in use
             edit.setText(f"{v:.4g}")
         ax_g.set_ylabel(label, fontsize=9)
-        uses_rest = not st.hull_per_frame or not (st.line_per_frame or st.bg_zero)
-        notes = "; ".join(f"{r.label}: {r.gauss.rest.note}" for r in self.recs if uses_rest and r.gauss.rest.note)
+        notes = "; ".join(f"{r.label}: {r.gauss.rest.note}" for r in self.recs if st.uses_rest and r.gauss.rest.note)
         ax_g.set_title(f"Gaussian fits at grouping scale {self.grouping()}: {mode.lower()}{self.gauss_smooth.note}\n"
                        f"{st.describe(st.rest_frames)}" + (f" ({notes})" if notes else ""),
                        fontsize=9)

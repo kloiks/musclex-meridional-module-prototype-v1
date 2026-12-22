@@ -64,14 +64,23 @@ PARAM_GROUPS = [
                    ("min_frames", "Min frames of a labelled track", None)]),
     ("Gaussian peak fitting", [("gauss_group_pct", "Fit together within (% of d)", None),
                                ("gauss_pad_pct", "Window padding (% of d)", None),
-                               ("gauss_rest_frames", "Resting frames (for a fixed background)", None),
+                               ("gauss_rest_frames", "Resting frames (for a fixed background or widths)", None),
                                ("gauss_bg_hull", "Background curve (hull/fit) from", BG_FROM),
                                ("gauss_bg_line", "Flat background line from", BG_FROM),
                                ("gauss_fwhm_min", "Min FWHM (nm⁻¹, 0: none)", None),
                                ("gauss_fwhm_max", "Max FWHM (nm⁻¹, 0: none)", None),
                                ("gauss_bg_max", "Max flat background (× window median, 0: none)", None),
-                               ("gauss_bg_zero", "Flat background fixed at 0", None)]),
+                               ("gauss_bg_zero", "Flat background fixed at 0", None),
+                               ("gauss_fix_width_all", "Widths fixed from resting frames: all clusters", None),
+                               ("gauss_fix_width_m2", "Widths fixed from resting frames: M2 cluster", None),
+                               ("gauss_fix_width_m3", "Widths fixed from resting frames: M3 cluster", None),
+                               ("gauss_fix_width_m6", "Widths fixed from resting frames: M6 cluster", None),
+                               ("gauss_tie_width_all", "One shared width per cluster, fitted per frame: all clusters", None),
+                               ("gauss_tie_width_m2", "One shared width per cluster, fitted per frame: M2 cluster", None),
+                               ("gauss_tie_width_m3", "One shared width per cluster, fitted per frame: M3 cluster", None),
+                               ("gauss_tie_width_m6", "One shared width per cluster, fitted per frame: M6 cluster", None)]),
 ]
+FIX_WIDTH_CLUSTERS = ("M2", "M3", "M6")  # peak names with "widths fixed / tied" checkboxes for their cluster
 MINIMUMS = {"base": 2}  # the other numbers start at 0
 DECIMALS = {"gauss_fwhm_min": (5, 0.0005), "gauss_fwhm_max": (5, 0.0005)}  # (decimals, step); default (3, 0.1)
 
@@ -260,6 +269,10 @@ class ParametersDialog(QDialog):
         layout.addWidget(buttons)
         self.set_values(load_params())
         self.fill_auto()
+        for kind in ("fix", "tie"):  # "all clusters" on: the single ones are implied
+            every = self.widgets[f"gauss_{kind}_width_all"]
+            every.toggled.connect(lambda on, kind=kind: self.all_clusters_toggled(kind, on))
+            self.all_clusters_toggled(kind, every.isChecked())
         for key in ("dark_fraction", "drop_pad"):  # the automatic lists follow these settings
             self.widgets[key].valueChanged.connect(self.fill_auto)
         for side in sides:  # the scroll area has no size of its own: fit the dialog to its content
@@ -330,6 +343,10 @@ class ParametersDialog(QDialog):
                                      self.widgets["drop_pad"].value())
                 r["edit"].setText(format_frames(np.flatnonzero(blank)))
             r["info"].setText(f"of {len(r['totals'])} frames, " + ("automatic" if r["auto"] else "edited"))
+
+    def all_clusters_toggled(self, kind, on):
+        for name in FIX_WIDTH_CLUSTERS:
+            self.widgets[f"gauss_{kind}_width_{name.lower()}"].setEnabled(not on)
 
     def restore_defaults(self):
         self.set_values(DEFAULTS)

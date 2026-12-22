@@ -66,17 +66,44 @@ class GaussSettings(NamedTuple):
     bg_zero: bool
     hull_per_frame: bool  # the background curve (hull or fit) of each frame, else of the resting average
     line_per_frame: bool  # each cluster's flat line fitted in each frame, else fixed from the resting average
+    fix_width_all: bool   # every cluster's widths fixed from the resting average
+    fix_width_names: tuple  # else the clusters holding a peak of these names (e.g. ("M3",)) fixed
+    tie_width_all: bool   # every cluster's widths one shared sigma, fitted per frame
+    tie_width_names: tuple  # else the clusters holding a peak of these names tied
 
     @property
     def fwhm(self):
         return self.fwhm_min, self.fwhm_max
+
+    @property
+    def fixes_widths(self):
+        return self.fix_width_all or bool(self.fix_width_names)
+
+    @property
+    def uses_rest(self):
+        """Whether anything is taken from the resting frames."""
+        return (not self.hull_per_frame or not (self.line_per_frame or self.bg_zero)) or self.fixes_widths
+
+    def describe_widths(self):
+        def which(every, names):
+            return "all clusters" if every else f"{', '.join(names)} cluster{'s' * (len(names) > 1)}"
+        parts = []
+        if self.fix_width_all or self.fix_width_names:
+            parts.append(f"widths fixed from resting frames ({which(self.fix_width_all, self.fix_width_names)})")
+        if self.tie_width_all or self.tie_width_names:
+            parts.append(f"one width per cluster ({which(self.tie_width_all, self.tie_width_names)})")
+        return ", ".join(parts) or "widths free"
+
+    def chosen(self, every, names, plan, labels):
+        """Indices of the Clusters of ``plan`` that ``every`` / ``names`` select (labels: {track: name})."""
+        return {j for j, cl in enumerate(plan) if every or any(labels.get(a) in names for a in cl.tracks)}
 
     def describe(self, rest):
         """The background, in words, for titles and the CSV header; ``rest``: the resting frames."""
         hull = "per frame" if self.hull_per_frame else f"from resting frames {rest}"
         line = ("fixed at 0" if self.bg_zero else "per frame" if self.line_per_frame
                 else f"from resting frames {rest}")
-        return f"background curve {hull}, flat line {line}"
+        return f"background curve {hull}, flat line {line}, {self.describe_widths()}"
 
 
 class GaussFits(NamedTuple):
@@ -88,6 +115,8 @@ class GaussFits(NamedTuple):
     clusters: list       # per kept frame: [ClusterFit]
     plan: list           # [gaussfit.Cluster], fixed for the sequence
     lines: list          # per Cluster: (a, b, fitted to the resting profile), or None: fitted per frame
+    widths: dict         # {track: sigma (q)} kept fixed in every frame (from the resting profile)
+    tied: set            # indices of the Clusters with one shared width per frame
     rest: RestBackground
 
 
@@ -176,7 +205,10 @@ class Recording:
         return GaussSettings(float(p["gauss_group_pct"]), float(p["gauss_pad_pct"]), str(p["gauss_rest_frames"]),
                              float(p["gauss_fwhm_min"]), float(p["gauss_fwhm_max"]), float(p["gauss_bg_max"]),
                              bool(p["gauss_bg_zero"]), p["gauss_bg_hull"] == "per frame",
-                             p["gauss_bg_line"] == "per frame")
+                             p["gauss_bg_line"] == "per frame", bool(p["gauss_fix_width_all"]),
+                             tuple(name for name in ("M2", "M3", "M6") if p[f"gauss_fix_width_{name.lower()}"]),
+                             bool(p["gauss_tie_width_all"]),
+                             tuple(name for name in ("M2", "M3", "M6") if p[f"gauss_tie_width_{name.lower()}"]))
 
     def has_gauss(self):
         """Whether the Gaussian fits at the current grouping and settings are computed already."""
@@ -229,15 +261,19 @@ class Recording:
             tracks = np.flatnonzero(np.isfinite(r).any(axis=1))
             dq = float(np.median(np.diff(self.q)))
             plan = gaussfit.plan_clusters(tracks, np.nanmedian(r[tracks], axis=1), st.group_pct, st.pad_pct, dq)
+            rest_q = {}
+            for a in tracks:
+                at_rest = r[a, rest.cols]
+                rest_q[a] = float(np.nanmedian(at_rest if np.isfinite(at_rest).any() else r[a]))
             if st.line_per_frame and not st.bg_zero:
                 lines = [None] * len(plan)
             else:
-                rest_q = {}
-                for a in tracks:
-                    at_rest = r[a, rest.cols]
-                    rest_q[a] = float(np.nanmedian(at_rest if np.isfinite(at_rest).any() else r[a]))
                 lines = gaussfit.rest_lines(self.q, rest.flat, rest.sigma, plan, rest_q, st.fwhm, st.bg_max,
                                             st.bg_zero)
+            which = st.chosen(st.fix_width_all, st.fix_width_names, plan, self.labels)
+            tied = st.chosen(st.tie_width_all, st.tie_width_names, plan, self.labels)
+            widths = gaussfit.rest_widths(self.q, rest.flat, rest.sigma, plan, rest_q, which, st.fwhm,
+                                          st.bg_max, st.bg_zero, tied) if which else {}
 
             arrays = {name: np.full(r.shape, np.nan) for name in ("area", "fwhm", "height", "centre")}
             per_frame, prev = [], {}
@@ -245,7 +281,8 @@ class Recording:
                 flat, sigma = profile_noise(self.view.grouped[:, col], self.params,
                                             self.view.backgrounds[:, col] if st.hull_per_frame else rest.hull)
                 peaks = {int(a): float(r[a, col]) for a in np.flatnonzero(np.isfinite(r[:, col]))}
-                fits, prev = gaussfit.fit_frame(self.q, flat, sigma, peaks, plan, lines, prev, st.fwhm, st.bg_max)
+                fits, prev = gaussfit.fit_frame(self.q, flat, sigma, peaks, plan, lines, prev, st.fwhm, st.bg_max,
+                                                widths, tied)
                 for fit in fits:
                     for i, a in enumerate(fit.tracks):
                         if fit.ok:
@@ -253,7 +290,8 @@ class Recording:
                                             ("centre", fit.mu)):
                                 arrays[name][a, col] = v[i]
                 per_frame.append(fits)
-            self._gauss[key] = GaussFits(clusters=per_frame, plan=plan, lines=lines, rest=rest, **arrays)
+            self._gauss[key] = GaussFits(clusters=per_frame, plan=plan, lines=lines, widths=widths, tied=tied,
+                                         rest=rest, **arrays)
             self.write_gauss(self._gauss[key])
         return self._gauss[key]
 
@@ -277,11 +315,14 @@ class Recording:
                         f"{int(self.scales[self.k])}; FWHM bounds {st.fwhm_min:g}-{st.fwhm_max:g} nm^-1 (0: none); "
                         f"intensities {'normalised' if self.norm_note else 'as measured'}"
                         f"{self.norm_note}; q, fwhm in nm^-1, area in I nm^-1\n"
-                        f"# {st.describe(rest)}{'; ' + fits.rest.note if fits.rest.note else ''}; {fitted}\n")
+                        f"# {st.describe(rest)}{'; ' + fits.rest.note if fits.rest.note else ''}; {fitted}; "
+                        f"fwhm_fixed = 1: the FWHM is held at the resting fit's in every frame; "
+                        f"fwhm_tied = 1: one FWHM shared by the cluster's peaks (fitted in each frame, or at rest "
+                        f"if also fixed)\n")
                 w = csv.writer(f)
                 w.writerow(["frame", "time_s", "track", "name", "cluster", "d_nm", "q", "height", "fwhm_q", "area",
                             "bg_intercept", "bg_slope", "bg_q_centre", "bg_line_fitted", "window_q_lo", "window_q_hi",
-                            "ok"])
+                            "ok", "fwhm_fixed", "fwhm_tied"])
                 cluster_of = {a: j for j, cl in enumerate(fits.plan) for a in cl.tracks}
                 for col, clusters in enumerate(fits.clusters):
                     for fit in clusters:
@@ -292,7 +333,8 @@ class Recording:
                                         f"{fit.fwhm[i]:.6g}", f"{fit.area[i]:.6g}", f"{fit.a:.6g}", f"{fit.b:.6g}",
                                         f"{fit.qc:.6g}",
                                         int(fit.ok if fits.lines[j] is None else fits.lines[j][2]), f"{fit.q_lo:.6g}", f"{fit.q_hi:.6g}",
-                                        int(fit.ok)])
+                                        int(fit.ok), int(a in fits.widths),
+                                        int(j in fits.tied)])
         except OSError:
             pass
 

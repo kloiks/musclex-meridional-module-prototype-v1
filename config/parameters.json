@@ -56,5 +56,13 @@
   "gauss_bg_max": 2.0,
   "gauss_bg_zero": false,
   "gauss_bg_hull": "resting",
-  "gauss_bg_line": "resting"
+  "gauss_bg_line": "resting",
+  "gauss_fix_width_all": true,
+  "gauss_fix_width_m2": false,
+  "gauss_fix_width_m3": false,
+  "gauss_fix_width_m6": false,
+  "gauss_tie_width_all": true,
+  "gauss_tie_width_m2": false,
+  "gauss_tie_width_m3": false,
+  "gauss_tie_width_m6": false
 }
